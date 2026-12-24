@@ -1,0 +1,43 @@
+{
+    "schemaVersion": 2,
+    "id": "caitgpt.combat-shortcuts-remake",
+    "name": "Combat Shortcuts",
+    "description": "Hold a shoulder button for a second set of battle shortcuts.",
+    "author": "CaitGPT",
+    "config": {
+        "file": "CombatShortcuts.ini",
+        "section": "CombatShortcuts"
+    },
+    "settings": [
+        {
+            "id": "Enabled",
+            "label": "Extra shortcut set",
+            "help": "Turn the extra battle shortcuts on or off.",
+            "default": true,
+            "apply": "live"
+        },
+        {
+            "id": "TriggerHold",
+            "label": "While L2/R2 is held",
+            "help": "Ally: the shortcuts of the ally you chose with L2/R2. Own: your own second set. Off: the game's own behaviour.",
+            "default": "Ally",
+            "choices": ["Ally", "Own", "Off"],
+            "apply": "live"
+        },
+        {
+            "id": "MagnifyKey",
+            "label": "Magnify key",
+            "help": "The keyboard key that changes the spread of a magnified spell.",
+            "default": "U",
+            "choices": ["off", "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z"],
+            "apply": "live"
+        },
+        {
+            "id": "Log",
+            "label": "Write a log",
+            "help": "Write what the mod does to its log file. For reporting a problem.",
+            "default": false,
+            "apply": "live"
+        }
+    ]
+}

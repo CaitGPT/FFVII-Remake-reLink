@@ -1,0 +1,74 @@
+// The mods' settings pages: reLink's reFramework.json (short schema 2) and the INI files they name. No game code here.
+#pragma once
+#include <map>
+#include <string>
+#include <vector>
+
+namespace relink {
+
+// ---- JSON (what a manifest needs; objects keep their order) ----
+struct Json {
+    enum Type { Null, Bool, Number, String, Array, Object } type = Null;
+    bool truth = false;
+    double number = 0;
+    std::wstring text;
+    std::vector<Json> items;                                  // Array
+    std::vector<std::pair<std::wstring, Json>> members;       // Object
+    const Json* Get(const wchar_t* key) const;                // null when there is none
+    std::wstring Str(const wchar_t* key, const std::wstring& otherwise = L"") const;
+};
+Json ParseJson(const std::string& utf8);                      // throws std::runtime_error with the line
+
+// ---- INI (from reLink's Ini.cpp): other lines, comments and line ends stay as they are ----
+class Ini {
+    std::wstring text;
+    struct Place { size_t start = 0, length = 0; bool section = false, found = false; };
+    Place Find(const std::wstring& section, const std::wstring& key) const;   // throws on a doubled section or key
+public:
+    explicit Ini(std::wstring contents) : text(std::move(contents)) {}
+    bool Get(const std::wstring& section, const std::wstring& key, std::wstring* value) const;
+    void Set(const std::wstring& section, const std::wstring& key, const std::wstring& value);
+    const std::wstring& Text() const { return text; }
+};
+
+// ---- Pages ----
+struct Setting {
+    enum Kind { Toggle, Choice, Number, Text } kind = Toggle;
+    std::wstring id, label, help;
+    std::wstring file, section, key;                          // file: the full path
+    std::vector<std::wstring> values;                         // as in the INI. Toggle: {"false", "true"}
+    size_t own = 0;                                           // values.size() without a value the player wrote that isn't one of them
+    int initial = 0, current = 0;                             // indexes in values
+    bool live = false;                                        // the mod takes changes while the game runs
+    bool gauge = false;                                       // whole numbers with up to ten steps: the game's slider
+    int low = 0, high = 0;                                    // gauge
+};
+struct Page {
+    std::wstring id, name, description, folder;
+    std::vector<Setting> settings;
+    std::wstring error;                                       // set: the page can't be used, and this says why
+};
+Page ReadManifest(const std::string& utf8, const std::wstring& folder);   // never throws; see Page::error
+void LoadValues(Page& page);                                  // reads the INI files; a problem goes to page.error
+bool Save(Page& page, size_t setting, int value, std::wstring* why);      // the file first, then current
+std::vector<Page> FindPages(const std::vector<std::wstring>& places, std::vector<std::wstring>* log);   // places: folders that hold mod folders
+
+bool ReadFile(const std::wstring& path, std::string* bytes, size_t most);
+bool WriteFile(const std::wstring& path, const std::string& bytes);       // whole or not at all
+std::string Utf8(const std::wstring& text);
+std::wstring Wide(const std::string& utf8);
+
+// A pop-up list has no scrolling, so a long one is shown in parts with a row before and a row after
+struct Window {
+    static constexpr int kMost = 12, kPart = 10;
+    int start = 0;
+    static bool Needed(size_t values) { return values > kMost; }
+    void Show(int value) { start = value < 0 ? 0 : value / kPart * kPart; }
+    void Turn(int direction, size_t values)
+    {
+        const int parts = int((values + kPart - 1) / kPart);
+        start = ((start / kPart + direction + parts) % parts) * kPart;
+    }
+    int Count(size_t values) const { return values - size_t(start) < size_t(kPart) ? int(values) - start : kPart; }
+};
+}  // namespace relink
