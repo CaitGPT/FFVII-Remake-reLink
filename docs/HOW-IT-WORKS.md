@@ -1,0 +1,35 @@
+# How it works
+
+## The game's Options screen
+
+Remake is Unreal Engine 4.18. Its Options screen is `EndNewOptionsMenu` (blueprint `MainMenu_OptionsTop2_C`), for the main menu and the title screen, and it is made from data:
+
+- a list of category numbers: the rows on the left
+- a label per category
+- a map from category to its page: a row per option with a label, a help text, and either value texts or a gauge's lowest and highest value
+
+The game's own categories use the numbers 0 to 7. A higher number takes the plain path everywhere: a page of options without extras.
+
+So we add data and draw nothing:
+
+1. After the game has filled the screen (`construct`), we add the category "Mods" and one category per mod, with their pages, in memory from the game's allocator. The menu object frees it all like its own.
+2. Choosing "Mods" only swaps the list of category numbers for the mods' numbers. Cancel swaps it back.
+3. The game asks a function for each row's current value and calls another to change it. Both get our answer when the category or the option is ours; everything else goes to the game's function unchanged.
+4. A change is written to the mod's INI at once.
+
+A pop-up list doesn't scroll, so one with more than 12 values shows ten and the rows "Previous" and "Next".
+
+## Finding the code
+
+There are no addresses in the source. Eleven byte patterns are searched in the EXE file on disk when the game starts, on a thread of our own; each must match exactly once. The rest is read from the code they find. The patterns include the offsets of the menu's fields, so a version of the game with another layout doesn't match, and then nothing is changed and a message says so.
+
+Checked offline on eight EXEs: the current Epic one and seven Steam versions.
+
+## Loading
+
+The starter is a small `d3d9.dll` beside the game's EXE, shared with our other mods. It passes everything on to Windows' own `d3d9.dll` and loads `End\Mods\*\*.mod.dll`. Hooks from `third_party/modbase` keep other mods' hooks on the same functions working.
+
+## Dead ends
+
+- A widget of our own: it would have to copy fonts, animations, sounds and controller handling that the data path gives for free.
+- A new row type for text entry: the game has none in this screen. Text settings are shown and changed in the file.
