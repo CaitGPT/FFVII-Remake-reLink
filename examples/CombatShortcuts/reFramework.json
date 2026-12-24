@@ -19,7 +19,7 @@
         {
             "id": "TriggerHold",
             "label": "While L2/R2 is held",
-            "help": "Ally: the shortcuts of the ally you chose with L2/R2. Own: your own second set. Off: the game's own behaviour.",
+            "help": "Ally: that ally's shortcuts. Own: two more sets for the character you control, set in Battle Settings. Off: the game's own behaviour.",
             "default": "Ally",
             "choices": ["Ally", "Own", "Off"],
             "apply": "live"
@@ -27,7 +27,7 @@
         {
             "id": "MagnifyKey",
             "label": "Magnify key",
-            "help": "The keyboard key that changes the spread of a magnified spell.",
+            "help": "The keyboard key that changes the spread of a magnified spell. Pick one the game doesn't use in battle. On a controller it is L3.",
             "default": "U",
             "choices": ["off", "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z"],
             "apply": "live"
@@ -35,7 +35,7 @@
         {
             "id": "Log",
             "label": "Write a log",
-            "help": "Write what the mod does to its log file. For reporting a problem.",
+            "help": "Writes every button and set in battle to CombatShortcuts.log, for a bug report.",
             "default": false,
             "apply": "live"
         }
