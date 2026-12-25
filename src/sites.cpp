@@ -75,13 +75,19 @@ bool FindSites(Sites* s, std::string* missing)
     // mov rax, [cancel key]; cmp [rsp+40], rax; jne
     static const uint8_t cancel[] = {0x48, 0x8B, 0x05, 0, 0, 0, 0, 0x48, 0x39, 0x44, 0x24, 0x40, 0x75};
     if (const uintptr_t c = FirstIn(s->key_down, 0x100, cancel, "xxx????xxxxxx")) s->cancel_key = rb::Rel32(c + 3);
+    // cmp al, 4 (a pop-up is open); jne; mov rcx, [menu+198]; lea rdx, [its name]; call
+    static const uint8_t popup[] = {0x3C, 0x04, 0x0F, 0x85, 0, 0, 0, 0, 0x48, 0x8B, 0, 0x98, 0x01, 0x00, 0x00, 0x48, 0x8D, 0x15, 0, 0, 0, 0, 0xE8};
+    if (const uintptr_t c = FirstIn(s->key_down, 0x1400, popup, "xxxx????xx?xxxxxxx????x")) s->popup_name = rb::Rel32(c + 18);
+    // movss [widget+94], xmm; call
+    static const uint8_t place[] = {0xF3, 0x0F, 0x11, 0, 0x94, 0x00, 0x00, 0x00, 0xE8};
+    if (const uintptr_t c = FirstIn(s->option, 0xD00, place, "xxx?xxxxx")) s->place = rb::Rel32(c + 9);
     // mov rcx, [rbp-69]; test rcx, rcx; je; call free; mov rax, rbx; mov rcx, [rbp+17]
     static const uint8_t release[] = {0x48, 0x8B, 0x4D, 0x97, 0x48, 0x85, 0xC9, 0x74, 0x05, 0xE8, 0, 0, 0, 0, 0x48, 0x8B, 0xC3, 0x48, 0x8B, 0x4D, 0x17};
     if (const uintptr_t c = FirstIn(s->localise, 0x340, release, "xxxxxxxxxx????xxxxxxx")) s->free = rb::Rel32(c + 10);
     // free itself: mov rcx, [allocator]; test rcx, rcx; jne
     static const uint8_t allocator[] = {0x48, 0x8B, 0x0D, 0, 0, 0, 0, 0x48, 0x85, 0xC9, 0x75};
     if (s->free) if (const uintptr_t c = FirstIn(s->free, 0x40, allocator, "xxx????xxxx")) s->allocator = rb::Rel32(c + 3);
-    const std::pair<const char*, uintptr_t> derived[] = {{"construct", s->construct}, {"reset function", s->reset}, {"cancel key", s->cancel_key}, {"free", s->free}, {"allocator", s->allocator}};
+    const std::pair<const char*, uintptr_t> derived[] = {{"construct", s->construct}, {"reset function", s->reset}, {"pop-up", s->popup_name}, {"pop-up's place", s->place}, {"cancel key", s->cancel_key}, {"free", s->free}, {"allocator", s->allocator}};
     for (const auto& d : derived) if (!d.second) *missing += (missing->empty() ? "" : ", ") + std::string(d.first);
     return missing->empty();
 }

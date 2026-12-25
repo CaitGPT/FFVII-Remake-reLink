@@ -18,7 +18,9 @@ static std::wstring dir;
 static int blocks = 0, cancels = 0;
 static std::wstring title;
 static uint8_t menu[0x600], left_box[0x800], option_box[0x800], left_inner[0x800], left_list[0x800];
-static uint64_t cancel_name = 0x1234;
+static uint64_t cancel_name = 0x1234, popup_name = 0x5678;
+static uint8_t popup[0x200];
+static float& Shift() { return *reinterpret_cast<float*>(popup + 0x94); }
 template <class T> static T& M(size_t o) { return *reinterpret_cast<T*>(menu + o); }
 
 #define GAME extern "C" __declspec(noinline)
@@ -33,7 +35,9 @@ static const Memory mem{[](size_t n) -> void* { ++blocks; return malloc(n); }, [
 GAME void GSetCount(uint8_t* box, int n) { BODY; *reinterpret_cast<int*>(box + 0x758) = n; }
 GAME void GRefresh(uint8_t*) { BODY; }
 GAME void GSelect(uint8_t*, int, int, uint32_t, uint8_t, void*) { BODY; }
-GAME void* GFind(void* tree, uint64_t*) { BODY; return tree; }
+GAME void* GFind(void* tree, uint64_t* name) { BODY; return name == &popup_name ? popup : tree; }
+static int placed = 0;
+GAME void GPlace(uint8_t*) { BODY; ++placed; }
 GAME void GSetText(void*, String* s) { BODY; title = s->data ? s->data : L""; GFree(s->data); }
 GAME void* GLocalise(void* out, const String*, const String*) { BODY; *static_cast<String*>(out) = MakeString(mem, L"Manette"); return out; }
 GAME void GConstruct(uint8_t* m)
@@ -59,9 +63,10 @@ static OptionInfo* Info()
 }
 static int CurrentId() { return M<Array<uint8_t>>(0x468).data[M<int>(0x3A8)]; }
 GAME void GCategory(uint8_t* m, int, bool) { BODY; m[0x360] = 2; *reinterpret_cast<int*>(m + 0x3AC) = 0; title = L""; }
+static int shown_row = 0;
 static int (*volatile call_get)(uint8_t*, uint8_t, int) = GGet;
 static void (*volatile call_set)(uint8_t*, uint8_t, int) = GSet;
-GAME void GOption(uint8_t* m, int) { BODY; if (m[0x360] != 2) return; *reinterpret_cast<int*>(m + 0x3B0) = call_get(m, uint8_t(CurrentId()), M<int>(0x3AC)); m[0x360] = Info()->kind ? 5 : 4; }
+GAME void GOption(uint8_t* m, int) { BODY; if (m[0x360] != 2) return; *reinterpret_cast<int*>(m + 0x3B0) = call_get(m, uint8_t(CurrentId()), M<int>(0x3AC)); m[0x360] = Info()->kind ? 5 : 4; Shift() = float(52 * shown_row - 280); }
 GAME void GApply(uint8_t* m, int v) { BODY; call_set(m, Info()->option, v); m[0x360] = 2; }
 GAME void* GKey(uint8_t* m, void* reply, void*, uint8_t* e)
 {
@@ -105,6 +110,7 @@ int wmain()
     s.construct = at(GConstruct); s.tick = at(GTick); s.key_down = at(GKey); s.category = at(GCategory); s.option = at(GOption); s.apply = at(GApply);
     s.get = at(GGet); s.set = at(GSet); s.reset = at(GReset); s.set_count = at(GSetCount); s.refresh = at(GRefresh); s.select = at(GSelect);
     s.find_widget = at(GFind); s.set_text = at(GSetText); s.title_name = at(&cancel_name); s.cancel_key = at(&cancel_name);
+    s.popup_name = at(&popup_name); s.place = at(GPlace);
     s.localise = at(GLocalise); s.free = at(GFree); s.allocator = at(&allocator_pointer);
     if (!StartMenu(s, {dir + L"\\Mods"})) { printf("FAIL hooks\n"); return 1; }
 
@@ -138,7 +144,12 @@ int wmain()
     Check("off, in the file", File() == "[S]\nOn=0\nKey=C\nLevel=4\n" && call_get(menu, 9, 0) == 1);
     M<int>(0x3AC) = 1;
     Check("a long list", Info()->values.num == 12 && Info()->value_helps.num == 12 && Shown(call_get(menu, 9, 1)) == L"C");
-    Option(menu, 1); ApplyF(menu, 11);
+    shown_row = 3; Option(menu, 1);
+    Check("a pop-up that fits stays beside its row", Shift() == -124 && placed == 0);
+    Press(cancel_name); shown_row = 14; Option(menu, 1);
+    Check("one that doesn't moves up", Shift() == -124 && placed == 1);
+    ApplyF(menu, 11);
+    Check("also after Next", Shift() == -124 && placed == 2);
     Check("Next", menu[0x360] == 4 && Shown(1) == L"J" && M<int>(0x3B0) == -1 && File().find("Key=C") != std::string::npos);
     Press(cancel_name);
     Check("left without a choice", menu[0x360] == 2 && Shown(call_get(menu, 9, 1)) == L"C");

@@ -186,18 +186,35 @@ void Title(Menu m, const std::wstring& text)
     String s = MakeString(memory, text);
     Call<void (*)(void*, String*)>(sites.set_text, widget, &s);      // it frees the text itself
 }
-void Change(Menu m, Page& page, size_t n, int value)
+void Change(Menu m, Page& page, const std::vector<std::pair<size_t, int>>& changes)
 {
-    Setting& s = page.settings[n];
-    if (value == s.current) return;
+    std::vector<std::pair<size_t, int>> changed;
+    for (const auto& c : changes) if (c.second != page.settings[c.first].current) changed.push_back(c);
+    if (changed.empty()) return;
     std::wstring why;
-    OptionInfo* info = Row(m, int(n));
-    const bool ok = Save(page, n, value, &why);
-    rb::Log("%s: %s = %s%s%s", Utf8(page.name).c_str(), Utf8(s.key).c_str(), Utf8(s.values[size_t(value)]).c_str(), ok ? "" : " NOT SAVED: ", Utf8(why).c_str());
-    if (info) {
-        Drop(memory, info->help);
-        info->help = MakeString(memory, ok ? Help(s) : std::wstring(words->not_saved) + L" " + why);
+    Save(page, changed, &why);
+    for (const auto& [n, value] : changed) {
+        const Setting& s = page.settings[n];
+        const bool ok = s.current == value;
+        rb::Log("%s: %s = %s%s%s", Utf8(page.name).c_str(), Utf8(s.key).c_str(), Utf8(s.values[size_t(value)]).c_str(), ok ? "" : " NOT SAVED: ", ok ? "" : Utf8(why).c_str());
+        if (OptionInfo* info = Row(m, int(n))) {
+            Drop(memory, info->help);
+            info->help = MakeString(memory, ok ? Help(s) : std::wstring(words->not_saved) + L" " + why);
+        }
     }
+}
+// The game opens a pop-up beside its row and has no lists long enough to leave the screen there. Ours move up until they fit.
+void OpenPopup(Menu m, int32_t row)
+{
+    option(m, row);
+    const OptionInfo* info = Row(m, row);
+    void* tree = At<void*>(m, 0x198);
+    if (!info || State(m) != 4 || !tree) return;
+    void* popup = Call<void* (*)(void*, uintptr_t)>(sites.find_widget, tree, sites.popup_name);
+    const float lowest = 500.0f - 52.0f * float(info->values.num);     // a row is 52 high; this ends the box above the help line
+    if (!popup || At<float>(popup, 0x94) <= lowest) return;
+    At<float>(popup, 0x94) = lowest;
+    Call<void (*)(void*)>(sites.place, popup);
 }
 
 // ---- The game's calls, with ours around them ----
@@ -315,7 +332,7 @@ void OnOption(Menu m, int32_t row)
     if (Page* page = OpenPage(m)) {
         if (!page->error.empty() || row < 0 || size_t(row) >= page->settings.size() || Fixed(page->settings[size_t(row)])) return;   // only to read
     }
-    option(m, row);
+    if (OpenPage(m)) OpenPopup(m, row); else option(m, row);
 }
 void OnApply(Menu m, int32_t row)
 {
@@ -328,7 +345,7 @@ void OnApply(Menu m, int32_t row)
         if (row < 0 || size_t(row) >= rows.size()) return;
         if (rows[size_t(row)] < 0) {           // Previous or Next: the same pop-up again, with other values
             w.Turn(rows[size_t(row)] == kAfter ? 1 : -1, s.values.size());
-            if (OptionInfo* info = Row(m, int(n))) { FillValues(*info, s, w); State(m) = 2; option(m, int32_t(n)); }
+            if (OptionInfo* info = Row(m, int(n))) { FillValues(*info, s, w); State(m) = 2; OpenPopup(m, int32_t(n)); }
             return;
         }
     }
@@ -353,9 +370,9 @@ void OnSet(Menu m, uint8_t what, int32_t value)
     const size_t n = size_t(OptionRow(m));
     if (!page || n >= page->settings.size()) return;
     const Setting& s = page->settings[n];
-    if (s.gauge) { if (value >= s.low && value <= s.high) Change(m, *page, n, value - s.low); return; }
+    if (s.gauge) { if (value >= s.low && value <= s.high) Change(m, *page, {{n, value - s.low}}); return; }
     const auto rows = Rows(s, windows[size_t(page - pages.data())][n]);
-    if (value >= 0 && size_t(value) < rows.size() && rows[size_t(value)] >= 0) Change(m, *page, n, rows[size_t(value)]);
+    if (value >= 0 && size_t(value) < rows.size() && rows[size_t(value)] >= 0) Change(m, *page, {{n, rows[size_t(value)]}});
 }
 void OnReset(Menu m)
 {
@@ -363,10 +380,12 @@ void OnReset(Menu m)
     if (!page) return reset(m);
     if (!page->error.empty()) return;
     rb::Log("%s: back to the defaults", Utf8(page->name).c_str());
+    std::vector<std::pair<size_t, int>> defaults;
+    for (size_t n = 0; n < page->settings.size(); ++n) if (!Fixed(page->settings[n])) defaults.emplace_back(n, page->settings[n].initial);
+    Change(m, *page, defaults);
     for (size_t n = 0; n < page->settings.size(); ++n) {
-        Setting& s = page->settings[n];
+        const Setting& s = page->settings[n];
         if (Fixed(s)) continue;
-        Change(m, *page, n, s.initial);
         Window& w = windows[size_t(page - pages.data())][n];
         w.Show(s.current);
         if (OptionInfo* info = Row(m, int(n)); info && Window::Needed(s.values.size())) FillValues(*info, s, w);

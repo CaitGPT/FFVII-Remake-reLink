@@ -5,4 +5,21 @@
 | Description files, INI reading and writing, long lists, the page map | `offline_test` | passed |
 | The menu code against a stand-in for the game's screen | `menu_test` | passed |
 | All patterns, each found once, and every function can be hooked | `offline_test <exe>` on the current Epic EXE and seven Steam versions | passed |
-| In the running game | | not run yet |
+| In the running game, 2026-12-25 | Epic version, beside UE4SS 4.0.0, with the zip's files | passed, see below |
+
+## In the running game
+
+Seen on screen, from the title screen and from System in the main menu:
+
+- "Mods" as the last row of Options, the list of mods, and a page per mod that looks like the game's own pages
+- On/Off, choices, whole numbers and decimals in a list, gauges (also from -5 to 5), a text row, a page with more rows than fit, a list of 61 numbers with Previous and Next
+- Leaving a list without choosing changes nothing. Back goes one step at a time and returns to the right row
+- Reset All asks first, with No selected, and resets only that mod's page
+- A broken description file shows its error with the line; the other mods' pages still work
+- Keyboard, and a PS4 type controller made in software; the button hints follow
+- Combat Shortcuts took each change within a second, and the comments in its INI stayed
+- Eight openings of Options in one session: 2.4 to 4 ms each (38 ms for the first one in the first session). Two normal closes, no crash
+
+Found and fixed there: a long list on a low row ran off the screen; Reset All wrote the file once per setting.
+
+Not tested: Steam, a start without UE4SS, an Xbox controller, a real controller, another text language than English in the game, INTERmission.

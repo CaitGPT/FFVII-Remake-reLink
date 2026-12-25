@@ -51,6 +51,7 @@ struct Page {
 Page ReadManifest(const std::string& utf8, const std::wstring& folder);   // never throws; see Page::error
 void LoadValues(Page& page);                                  // reads the INI files; a problem goes to page.error
 bool Save(Page& page, size_t setting, int value, std::wstring* why);      // the file first, then current
+bool Save(Page& page, const std::vector<std::pair<size_t, int>>& changes, std::wstring* why);   // each file is written once
 std::vector<Page> FindPages(const std::vector<std::wstring>& places, std::vector<std::wstring>* log);   // places: folders that hold mod folders
 
 bool ReadFile(const std::wstring& path, std::string* bytes, size_t most);

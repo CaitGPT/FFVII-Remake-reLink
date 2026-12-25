@@ -22,6 +22,8 @@ struct Sites {
     uintptr_t find_widget = 0;    // (tree, name*) -> widget
     uintptr_t set_text = 0;       // (text widget, String*): takes the text over
     uintptr_t title_name = 0;     // the name of the widget with the page's title
+    uintptr_t popup_name = 0;     // the name of the pop-up list
+    uintptr_t place = 0;          // (widget): puts a changed shift (+0x90, +0x94) into effect
     uintptr_t cancel_key = 0;     // the name of the cancel key
     uintptr_t localise = 0;       // (out, id, language): "$id" to its text
     uintptr_t free = 0;           // (memory)

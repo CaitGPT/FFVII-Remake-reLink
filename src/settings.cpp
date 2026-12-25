@@ -215,7 +215,7 @@ Setting ReadSetting(const Json& item, const Json* config, const std::wstring& fo
     s.id = item.Str(L"id");
     if (s.id.empty()) throw std::runtime_error("needs an id");
     s.label = Cut(item.Str(L"label", LabelFrom(s.id)), 40);
-    s.help = Cut(item.Str(L"help", L"Configure " + s.label + L"."), 160);
+    s.help = Cut(item.Str(L"help", L"Configure " + item.Str(L"label", LabelFrom(s.id)) + L"."), 160);
     const std::wstring apply = item.Str(L"apply", L"restart");
     if (apply != L"live" && apply != L"restart") throw std::runtime_error("apply must be \"live\" or \"restart\"");
     s.live = apply == L"live";
@@ -373,28 +373,42 @@ void LoadValues(Page& page)
     }
 }
 
+bool Save(Page& page, const std::vector<std::pair<size_t, int>>& changes, std::wstring* why)
+{
+    std::vector<std::wstring> files;
+    for (const auto& [index, value] : changes) {
+        if (index >= page.settings.size()) return false;
+        const Setting& s = page.settings[index];
+        if (value < 0 || size_t(value) >= s.values.size() || s.kind == Setting::Text) return false;
+        if (std::find(files.begin(), files.end(), s.file) == files.end()) files.push_back(s.file);
+    }
+    bool ok = true;
+    for (const std::wstring& file : files) {
+        try {
+            Ini ini(OpenIni(file));
+            for (const auto& [index, value] : changes) {
+                const Setting& s = page.settings[index];
+                if (s.file != file) continue;
+                std::wstring now, text = s.values[size_t(value)];
+                if (s.kind == Setting::Toggle && ini.Get(s.section, s.key, &now)) {   // in the words the file uses
+                    if (Same(now, L"1") || Same(now, L"0")) text = value ? L"1" : L"0";
+                    else if (Same(now, L"on") || Same(now, L"off")) text = value ? L"on" : L"off";
+                    else if (Same(now, L"yes") || Same(now, L"no")) text = value ? L"yes" : L"no";
+                }
+                ini.Set(s.section, s.key, text);
+            }
+            if (!WriteFile(file, Utf8(ini.Text()))) throw std::runtime_error("can't be written");
+            for (const auto& [index, value] : changes) if (page.settings[index].file == file) page.settings[index].current = value;
+        } catch (const std::exception& e) {
+            if (why) *why = file.substr(file.find_last_of(L'\\') + 1) + L": " + Wide(e.what());
+            ok = false;
+        }
+    }
+    return ok;
+}
 bool Save(Page& page, size_t index, int value, std::wstring* why)
 {
-    if (index >= page.settings.size()) return false;
-    Setting& s = page.settings[index];
-    if (value < 0 || size_t(value) >= s.values.size() || s.kind == Setting::Text) return false;
-    const std::wstring name = s.file.substr(s.file.find_last_of(L'\\') + 1);
-    try {
-        Ini ini(OpenIni(s.file));
-        std::wstring now, text = s.values[size_t(value)];
-        if (s.kind == Setting::Toggle && ini.Get(s.section, s.key, &now)) {   // in the words the file uses
-            if (Same(now, L"1") || Same(now, L"0")) text = value ? L"1" : L"0";
-            else if (Same(now, L"on") || Same(now, L"off")) text = value ? L"on" : L"off";
-            else if (Same(now, L"yes") || Same(now, L"no")) text = value ? L"yes" : L"no";
-        }
-        ini.Set(s.section, s.key, text);
-        if (!WriteFile(s.file, Utf8(ini.Text()))) throw std::runtime_error("can't be written");
-    } catch (const std::exception& e) {
-        if (why) *why = name + L": " + Wide(e.what());
-        return false;
-    }
-    s.current = value;
-    return true;
+    return Save(page, std::vector<std::pair<size_t, int>>{{index, value}}, why);
 }
 
 std::vector<Page> FindPages(const std::vector<std::wstring>& places, std::vector<std::wstring>* log)

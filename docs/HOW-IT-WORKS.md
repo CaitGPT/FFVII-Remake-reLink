@@ -17,7 +17,7 @@ So we add data and draw nothing:
 3. The game asks a function for each row's current value and calls another to change it. Both get our answer when the category or the option is ours; everything else goes to the game's function unchanged.
 4. A change is written to the mod's INI at once.
 
-A pop-up list doesn't scroll, so one with more than 12 values shows ten and the rows "Previous" and "Next".
+A pop-up list doesn't scroll, so one with more than 12 values shows ten and the rows "Previous" and "Next". The game opens a pop-up beside its row and has no list long enough to reach the bottom of the screen; ours are moved up until they fit.
 
 ## Finding the code
 
