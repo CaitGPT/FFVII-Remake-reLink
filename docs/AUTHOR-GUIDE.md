@@ -1,4 +1,4 @@
-# A settings page for your mod
+# A settings page for your mod: reLink for Remake
 
 Put a file called `reFramework.json` next to your mod's INI file. That is all: there is no code to write and nothing to link against. It is the same file reLink uses for REBIRTH.
 

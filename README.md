@@ -1,4 +1,4 @@
-# reLink for Remake (working name)
+# reLink for Remake
 
 A **Mods** entry in the Options screen of FINAL FANTASY VII REMAKE INTERGRADE. Each mod that has a small description file gets a page of settings there, made of the game's own rows, lists and gauges. It works with keyboard and controller, and changes are written to the mod's own INI file.
 
