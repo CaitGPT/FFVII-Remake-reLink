@@ -16,10 +16,12 @@ Seen on screen, from the title screen and from System in the main menu:
 - Leaving a list without choosing changes nothing. Back goes one step at a time and returns to the right row
 - Reset All asks first, with No selected, and resets only that mod's page
 - A broken description file shows its error with the line; the other mods' pages still work
-- Keyboard, and a PS4 type controller made in software; the button hints follow
+- Keyboard, and PS4 and Xbox type controllers made in software; the button hints follow
 - Combat Shortcuts took each change within a second, and the comments in its INI stayed
 - Eight openings of Options in one session: 2.4 to 4 ms each (38 ms for the first one in the first session). Two normal closes, no crash
 
+Without UE4SS (its loader set aside, one start): the menu was ready in 0.2 s. From the title screen, both pages opened, values were changed by keyboard and by an Xbox type controller made in software, and Reset All and going back worked. Not opened from the main menu in that session.
+
 Found and fixed there: a long list on a low row ran off the screen; Reset All wrote the file once per setting.
 
-Not tested: Steam, a start without UE4SS, an Xbox controller, a real controller, another text language than English in the game, INTERmission.
+Not tested: Steam, a real controller, another text language than English in the game, INTERmission.
