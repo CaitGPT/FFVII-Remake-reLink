@@ -10,14 +10,26 @@ Remake is Unreal Engine 4.18. Its Options screen is `EndNewOptionsMenu` (bluepri
 
 The game's own categories use the numbers 0 to 7. A higher number takes the plain path everywhere: a page of options without extras.
 
-So we add data and draw nothing:
+So we add data and draw nothing (`src/menu.cpp`; what the rows say comes from `src/browser.cpp`):
 
-1. After the game has filled the screen (`construct`), we add the category "Mods" and one category per mod, with their pages, in memory from the game's allocator. The menu object frees it all like its own.
+1. After the game has filled the screen (`construct`), we add the category "Mods", and when it is opened, one category per row of our list, in memory from the game's allocator. The menu object frees it all like its own. A page gets its rows when it is chosen.
 2. Choosing "Mods" only swaps the list of category numbers for the mods' numbers. Cancel swaps it back.
 3. The game asks a function for each row's current value and calls another to change it. Both get our answer when the category or the option is ours; everything else goes to the game's function unchanged.
-4. A change is written to the mod's INI at once.
+4. A change is written to the mod's settings file at once.
 
 A pop-up list doesn't scroll, so one with more than 12 values shows ten and the rows "Previous" and "Next". The game opens a pop-up beside its row and has no list long enough to reach the bottom of the screen; ours are moved up until they fit.
+
+Typing: while a text row is being edited, every key goes to us first, and the menu is told that it was dealt with. Submenus are the same page with other rows.
+
+## Mods on and off, and their order
+
+The game mounts every archive through one function, `FPakPlatformFile::Mount`. The starter runs us before any of the game's own code, so our hook is there first. It refuses the archives that are off, and gives the others an order above the game's own when the player has set one. The files stay where they are. Without a load order of the player's, the game's own values are passed on unchanged.
+
+Plugins and UE4SS mods are started by their loaders from files, so for those a file gets another name. An update that puts the file back doesn't turn the mod on again.
+
+State is in `%LOCALAPPDATA%\reFramework\FF7Remake`: settings of mods without a file of their own, and per installation the loadouts and favorites. An empty file `reFramework.portable` beside the game's EXE keeps it in `End\Mods\reLink\Data` instead.
+
+`starting.txt` counts starts that never got going. It is deleted after a minute or when the game is closed. After two of them, the archives are left out once.
 
 ## Finding the code
 
@@ -32,4 +44,4 @@ The starter is a small `d3d9.dll` beside the game's EXE, shared with our other m
 ## Dead ends
 
 - A widget of our own: it would have to copy fonts, animations, sounds and controller handling that the data path gives for free.
-- A new row type for text entry: the game has none in this screen. Text settings are shown and changed in the file.
+- A new row type for text entry: the game has none in this screen. We show the typed text as the value of an ordinary row.

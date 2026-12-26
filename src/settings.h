@@ -1,4 +1,4 @@
-// The mods' settings pages: reLink's reFramework.json (short schema 2) and the INI files they name. No game code here.
+// The mods' settings pages: reLink's reFramework.json (short schema 2) and the settings files behind them. No game code here.
 #pragma once
 #include <map>
 #include <string>
@@ -14,10 +14,15 @@ struct Json {
     std::wstring text;
     std::vector<Json> items;                                  // Array
     std::vector<std::pair<std::wstring, Json>> members;       // Object
+    size_t start = 0, end = 0;                                // where it is in the text
     const Json* Get(const wchar_t* key) const;                // null when there is none
     std::wstring Str(const wchar_t* key, const std::wstring& otherwise = L"") const;
 };
 Json ParseJson(const std::string& utf8);                      // throws std::runtime_error with the line
+Json ParseJson(const std::wstring& text);
+std::wstring Quote(const std::wstring& text);                 // as a JSON text
+// Changes one value in the text of a JSON file and leaves the rest as it is. `literal`: true, 5, "text"
+void SetJson(std::wstring* text, const std::wstring& section, const std::wstring& key, const std::wstring& literal);
 
 // ---- INI (from reLink's Ini.cpp): other lines, comments and line ends stay as they are ----
 class Ini {
@@ -36,7 +41,11 @@ struct Setting {
     enum Kind { Toggle, Choice, Number, Text } kind = Toggle;
     std::wstring id, label, help;
     std::wstring file, section, key;                          // file: the full path
-    std::vector<std::wstring> values;                         // as in the INI. Toggle: {"false", "true"}
+    bool json = false;                                        // the file is JSON, not INI
+    std::vector<std::wstring> values;                         // as in the file. Toggle: {"false", "true"}
+    bool typed = false;                                       // the player types the value
+    std::wstring group, page;                                 // the heading it is under, the submenu it is in ("Camera/Framing")
+    std::vector<std::pair<size_t, std::wstring>> when;        // shown only while these earlier settings have these values
     size_t own = 0;                                           // values.size() without a value the player wrote that isn't one of them
     int initial = 0, current = 0;                             // indexes in values
     bool live = false;                                        // the mod takes changes while the game runs
@@ -44,13 +53,18 @@ struct Setting {
     int low = 0, high = 0;                                    // gauge
 };
 struct Page {
-    std::wstring id, name, description, folder;
+    std::wstring id, name, description, author, version, folder;
     std::vector<Setting> settings;
     std::wstring error;                                       // set: the page can't be used, and this says why
 };
 Page ReadManifest(const std::string& utf8, const std::wstring& folder);   // never throws; see Page::error
 void LoadValues(Page& page);                                  // reads the INI files; a problem goes to page.error
 bool Save(Page& page, size_t setting, int value, std::wstring* why);      // the file first, then current
+bool SaveTyped(Page& page, size_t setting, std::wstring text, std::wstring* why);   // a text, or a number: the nearest step
+bool Visible(const Page& page, size_t setting);
+void SetDataFolder(const std::wstring& folder);               // where the settings of mods without a file of their own are kept
+const std::wstring& DataFolder();
+bool MakeFolders(const std::wstring& folder);
 bool Save(Page& page, const std::vector<std::pair<size_t, int>>& changes, std::wstring* why);   // each file is written once
 std::vector<Page> FindPages(const std::vector<std::wstring>& places, std::vector<std::wstring>* log);   // places: folders that hold mod folders
 

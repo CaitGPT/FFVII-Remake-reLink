@@ -1,5 +1,6 @@
 // The parts that need no game: manifests, settings files, long lists, the menu's page map; and the patterns on EXEs given as arguments.
 #include "../src/layout.h"
+#include "../src/mount.h"
 #include "../src/settings.h"
 #include "../src/sites.h"
 #include "../src/words.h"
@@ -57,7 +58,7 @@ static void Manifests()
     Check("outside", has(One(R"({"id":"x","default":11,"min":0,"max":10})"), "default"));
     Check("twice", has(One(R"({"id":"x","default":true},{"id":"x","default":true})"), "used twice"));
     Check("other folder", has(Bad(R"({"id":"a","config":{"file":"..\\x.ini","section":"S"},"settings":[{"id":"x","default":true}]})"), "own folder"));
-    Check("other kind of file", has(Bad(R"({"id":"a","config":{"file":"x.json","section":"S"},"settings":[{"id":"x","default":true}]})"), "only INI"));
+    Check("other kind of file", has(Bad(R"({"id":"a","config":{"file":"x.txt","section":"S"},"settings":[{"id":"x","default":true}]})"), "only INI"));
     Check("negative gauge", One(R"({"id":"x","default":0,"min":-5,"max":5})").empty());
 }
 
@@ -168,6 +169,9 @@ static void Exe(const wchar_t* path)
     const bool ok = FindSites(&s, &missing);
     if (!ok) printf("     missing: %s\n", missing.c_str());
     Check("all found", ok);
+    Check("key names", FindKeyNames(&s));
+    const uintptr_t mount = FindMount();
+    Check("the archive function", mount && rb::Movable(mount));
     const uintptr_t* v = &s.construct;
     printf("    ");
     for (size_t i = 0; i < sizeof(s) / 8; ++i) printf(" %llx", v[i] ? v[i] - rb::exe : 0);
@@ -180,7 +184,7 @@ void EmptyText()
 {
     Page p = ReadManifest(R"({"id":"a.b","config":{"file":"e.ini","section":"S"},"settings":[{"id":"K","default":"O","control":"text"},{"id":"M","default":"A","choices":["A","B"]}]})", dir);
     auto shown = [&](const char* ini) { relink::WriteFile(dir + L"\\e.ini", ini); LoadValues(p); return p.error.empty() ? p.settings[0].values[size_t(p.settings[0].current)] : std::wstring(L"error"); };
-    Check("text row: set, empty, missing", shown("[S]\nK=F6\n") == L"F6" && shown("[S]\nK=\n") == L"-" && shown("[S]\n") == L"O");
+    Check("text row: set, empty, missing", shown("[S]\nK=F6\n") == L"F6" && shown("[S]\nK=\n") == L"" && shown("[S]\n") == L"O");
     shown("[S]\nM=\n");
     Check("an empty list value is the default", p.settings[1].current == 0);
 }

@@ -1,6 +1,6 @@
 # reLink for Remake
 
-Native mod settings for FINAL FANTASY VII REMAKE INTERGRADE. Open **Options → Mods** at the title screen or **System → Options → Mods** in game.
+Native mod manager and mod settings for FINAL FANTASY VII REMAKE INTERGRADE. Open **Options → Mods** at the title screen or **System → Options → Mods** in game.
 
 This is the Remake counterpart of [reLink](https://github.com/SkylerWallace/reLink) by SkylerWallace, the mod manager for REBIRTH ([Nexus](https://www.nexusmods.com/finalfantasy7rebirth/mods/2635)). SkylerWallace is the original author and co-owner of this version. A mod's page comes from the same kind of file, `reFramework.json`.
 
@@ -11,9 +11,17 @@ This is the Remake counterpart of [reLink](https://github.com/SkylerWallace/reLi
 - Adds **Mods** as the last row of Options. Each mod with a page has a row there.
 - On/Off, lists and gauges are the game's own. Keyboard and controller work as in the rest of the menu.
 - A change is written to the mod's own INI file at once. The help line says when a setting needs a restart.
-- **Reset All** puts one mod's page back to its defaults.
+- **Reset All** puts one mod's page back to its defaults; R / Triangle / Y puts back a single setting.
+- The list holds every installed mod: archives (`.pak`), plugins and UE4SS mods, also those without a page. **Search & Filter** narrows it, G / Square / X marks a favorite.
+- **Enabled** turns a mod on or off from the next start. **reLink → Load Order** decides which archive wins when two change the same file, and a mod's page names the mods it shares files with.
+- **Loadouts** keep several sets of mods and their order.
+- **Restart Needed** appears while a change waits for a restart, and can restart the game.
+- **Bug Report** writes a text file about your mods. Nothing is sent.
+- If the game fails to start twice in a row, the archives are left out once, so that you can turn off the one that broke it.
 
-It has settings pages only. The profiles, load order and archive tools of reLink for REBIRTH are not in this version.
+Archives are never renamed or moved: the game is told not to load them. A plugin that is off is renamed to `.mod.dll.off`; for a UE4SS mod it is `enabled.txt`, or its line in `mods.txt`.
+
+Not in this version: the settings menu over the running game (hold Pause), and the parts of reLink made for REBIRTH's files, such as merging Data Objects.
 
 **Mods with a page:** [Combat Shortcuts](https://www.nexusmods.com/finalfantasy7remake/mods/2325) 1.1.0.
 

@@ -52,6 +52,16 @@ bool WriteFile(const std::wstring& path, const std::string& bytes)
     return ok;
 }
 
+bool MakeFolders(const std::wstring& folder)
+{
+    if (GetFileAttributesW(folder.c_str()) != INVALID_FILE_ATTRIBUTES) return true;
+    const size_t cut = folder.find_last_of(L'\\');
+    return cut != folder.npos && cut > 2 && MakeFolders(folder.substr(0, cut)) && (CreateDirectoryW(folder.c_str(), nullptr) || GetLastError() == ERROR_ALREADY_EXISTS);
+}
+static std::wstring data_folder;
+void SetDataFolder(const std::wstring& folder) { data_folder = folder; }
+const std::wstring& DataFolder() { return data_folder; }
+
 // ---- JSON ----
 const Json* Json::Get(const wchar_t* key) const
 {
@@ -110,8 +120,15 @@ struct Parser {
     }
     Json Value(int depth)
     {
-        if (depth > 32) Fail("too deeply nested");
         Space();
+        const size_t start = at;
+        Json v = Read(depth);
+        v.start = start; v.end = at;
+        return v;
+    }
+    Json Read(int depth)
+    {
+        if (depth > 32) Fail("too deeply nested");
         if (at >= s.size()) Fail("the file ends too early");
         Json v;
         const wchar_t c = s[at];
@@ -152,12 +169,45 @@ struct Parser {
 }  // namespace
 Json ParseJson(const std::string& utf8)
 {
-    const std::wstring text = Wide(utf8.compare(0, 3, "\xEF\xBB\xBF") ? utf8 : utf8.substr(3));
+    return ParseJson(Wide(utf8));
+}
+Json ParseJson(const std::wstring& text)
+{
     Parser p{text};
+    if (!text.empty() && text[0] == 0xFEFF) ++p.at;
     Json v = p.Value(0);
     p.Space();
     if (p.at != text.size()) p.Fail("something follows the end");
     return v;
+}
+std::wstring Quote(const std::wstring& text)
+{
+    std::wstring out = L"\"";
+    for (wchar_t c : text) {
+        if (c == L'"' || c == L'\\') { out += L'\\'; out += c; }
+        else if (c < 32) { wchar_t b[8]; swprintf_s(b, L"\\u%04x", c); out += b; }
+        else out += c;
+    }
+    return out + L'"';
+}
+void SetJson(std::wstring* text, const std::wstring& section, const std::wstring& key, const std::wstring& literal)
+{
+    if (text->find_first_not_of(L" \t\r\n\xFEFF") == text->npos) *text = L"{\n}\n";
+    const Json root = ParseJson(*text);
+    if (root.type != Json::Object) throw std::runtime_error("must be one { object }");
+    const auto put = [&](const Json& object, const std::wstring& name, const std::wstring& value, const wchar_t* indent) {
+        const std::wstring line = (text->find(L"\r\n") == text->npos ? L"\n" : L"\r\n") + std::wstring(indent) + Quote(name) + L": " + value;
+        if (object.members.empty()) text->insert(object.start + 1, line);
+        else text->insert(object.members.back().second.end, L"," + line);
+    };
+    const Json* object = &root;
+    if (!section.empty()) {
+        object = root.Get(section.c_str());
+        if (!object) return put(root, section, L"{ " + Quote(key) + L": " + literal + L" }", L"  ");
+        if (object->type != Json::Object) throw std::runtime_error(Utf8(section) + " must be an { object }");
+    }
+    if (const Json* old = object->Get(key.c_str())) text->replace(old->start, old->end - old->start, literal);
+    else put(*object, key, literal, section.empty() ? L"  " : L"    ");
 }
 
 // ---- Manifests ----
@@ -206,9 +256,27 @@ void FileName(const std::wstring& name)
 {
     if (name.empty() || name.size() > 128 || name[0] == L'.' || name.find_first_of(L"\\/:*?\"<>|") != name.npos)
         throw std::runtime_error("the settings file must be a file name in the mod's own folder");
-    if (name.size() < 5 || _wcsicmp(name.c_str() + name.size() - 4, L".ini")) throw std::runtime_error("only INI settings files can be used");
+    const std::wstring end = name.size() < 5 ? L"" : name.substr(name.find_last_of(L'.') + 1);
+    if (_wcsicmp(end.c_str(), L"ini") && _wcsicmp(end.c_str(), L"json")) throw std::runtime_error("only INI and JSON settings files can be used");
+    if (!_wcsicmp(name.c_str(), L"reFramework.json") || !_wcsicmp(name.c_str(), L"reFramework.archive.json")) throw std::runtime_error("the settings can't be kept in the manifest");
 }
-Setting ReadSetting(const Json& item, const Json* config, const std::wstring& folder)
+std::wstring Plain(const Json& v)   // a value as our lists have it
+{
+    return v.type == Json::Bool ? (v.truth ? L"true" : L"false") : v.type == Json::Number ? NumberText(v.number) : v.type == Json::String ? v.text : L"";
+}
+std::wstring Submenu(const std::wstring& path)
+{
+    size_t parts = 0;
+    if (path.size() > 160) throw std::runtime_error("page is longer than 160 characters");
+    for (size_t at = 0; at <= path.size() && !path.empty(); ++parts) {
+        const size_t end = std::min(path.find(L'/', at), path.size());
+        if (end == at || end - at > 32) throw std::runtime_error("each part of page needs 1 to 32 characters");
+        at = end + 1;
+    }
+    if (parts > 6) throw std::runtime_error("page has more than six parts");
+    return path;
+}
+Setting ReadSetting(const Json& item, const Json* config, const std::wstring& folder, const std::wstring& mod)
 {
     if (item.type != Json::Object) throw std::runtime_error("must be an object");
     Setting s;
@@ -219,6 +287,9 @@ Setting ReadSetting(const Json& item, const Json* config, const std::wstring& fo
     const std::wstring apply = item.Str(L"apply", L"restart");
     if (apply != L"live" && apply != L"restart") throw std::runtime_error("apply must be \"live\" or \"restart\"");
     s.live = apply == L"live";
+    s.group = Cut(item.Str(L"group"), 32);
+    s.page = Submenu(item.Str(L"page"));
+    const std::wstring control = item.Str(L"control");
 
     // where it is kept: the page's config, or a binding of its own
     std::wstring file, key, section;
@@ -226,14 +297,25 @@ Setting ReadSetting(const Json& item, const Json* config, const std::wstring& fo
         if (binding->type != Json::Object) throw std::runtime_error("binding must be an object");
         if (config) throw std::runtime_error("use config or binding, not both");
         file = binding->Str(L"file"); section = binding->Str(L"section"); key = binding->Str(L"key", s.id);
+    } else if (!config) {                                      // kept by us, as reLink does
+        key = s.id;
     } else {
-        if (!config) throw std::runtime_error("no settings file: add \"config\": {\"file\": \"MyMod.ini\", \"section\": \"MyMod\"}");
         file = config->Str(L"file"); section = item.Str(L"section", config->Str(L"section")); key = item.Str(L"key", s.id);
     }
-    FileName(file);
-    if (section.empty()) throw std::runtime_error("needs the [section] it is in");
-    if ((section + key).find_first_of(L"[]=;#\r\n") != std::wstring::npos) throw std::runtime_error("section and key can't contain [ ] = ; #");
-    s.file = folder + L"\\" + file; s.section = section; s.key = key;
+    if (file.empty() && !config && !item.Get(L"binding")) {
+        if (mod.find_first_of(L"\\/:*?\"<>|") != mod.npos || mod.find(L"..") != mod.npos || mod.size() > 100) throw std::runtime_error("the mod's id can't be used as a folder name");
+        s.json = true;
+        s.file = data_folder + L"\\Settings\\mod-" + mod + L"\\values.json";
+    } else {
+        FileName(file);
+        s.json = !_wcsicmp(file.c_str() + file.size() - 5, L".json");
+        if (!s.json) {
+            if (section.empty()) throw std::runtime_error("needs the [section] it is in");
+            if ((section + key).find_first_of(L"[]=;#\r\n") != std::wstring::npos) throw std::runtime_error("section and key can't contain [ ] = ; #");
+        }
+        s.file = folder + L"\\" + file;
+    }
+    s.section = section; s.key = key;
 
     const Json* initial = item.Get(L"default");
     if (!initial) throw std::runtime_error("needs a default");
@@ -256,6 +338,8 @@ Setting ReadSetting(const Json& item, const Json* config, const std::wstring& fo
         s.initial = int(std::lround(at));
         s.gauge = step == 1 && low == std::floor(low) && count <= 10;
         s.low = int(low); s.high = int(high);
+        s.typed = control == L"number";
+        if (s.typed) s.gauge = false;
     } else if (initial->type == Json::String) {
         if (choices) {
             if (choices->type != Json::Array || choices->items.size() < 2 || choices->items.size() > 128) throw std::runtime_error("choices must be a list of 2 to 128 texts");
@@ -268,8 +352,9 @@ Setting ReadSetting(const Json& item, const Json* config, const std::wstring& fo
             const auto at = std::find(s.values.begin(), s.values.end(), initial->text);
             if (at == s.values.end()) throw std::runtime_error("the default must be one of the choices");
             s.initial = int(at - s.values.begin());
-        } else if (item.Str(L"control") == L"text") {
-            s.kind = Setting::Text;                          // shown, changed in the file
+        } else if (control == L"text") {
+            s.kind = Setting::Text;
+            s.typed = true;
             s.values = {initial->text};
         } else throw std::runtime_error("a text needs choices");
     } else throw std::runtime_error("the default must be true or false, a number or a text");
@@ -291,17 +376,30 @@ Page ReadManifest(const std::string& utf8, const std::wstring& folder)
         if (page.id.empty()) throw std::runtime_error("the mod needs an id");
         page.name = Cut(data.Str(L"name", LabelFrom(page.id)), 28);
         page.description = Cut(data.Str(L"description"), 128);
+        page.author = Cut(data.Str(L"author"), 40);
+        page.version = Cut(data.Str(L"version"), 20);
         const Json* settings = data.Get(L"settings");
         const Json* config = data.Get(L"config");
         if (config && config->type != Json::Object) throw std::runtime_error("config must be an object");
+        if (!settings && data.Get(L"management")) return page;   // a package that only wants to be listed
         if (!settings || settings->type != Json::Array || settings->items.empty()) throw std::runtime_error("there are no settings");
         if (settings->items.size() > 100) throw std::runtime_error("100 settings at most");
         std::set<std::wstring> ids;
         for (size_t i = 0; i < settings->items.size(); ++i) {
             const Json* id = settings->items[i].Get(L"id");
             try {
-                page.settings.push_back(ReadSetting(settings->items[i], config, folder));
-                if (!ids.insert(page.settings.back().id).second) throw std::runtime_error("the id is used twice");
+                page.settings.push_back(ReadSetting(settings->items[i], config, folder, page.id));
+                Setting& s = page.settings.back();
+                if (!ids.insert(s.id).second) throw std::runtime_error("the id is used twice");
+                if (const Json* when = settings->items[i].Get(L"visibleWhen")) {
+                    if (when->type != Json::Object || when->members.empty()) throw std::runtime_error("visibleWhen must be { \"id\": value }");
+                    for (const auto& [other, value] : when->members) {
+                        const auto at = std::find_if(page.settings.begin(), page.settings.end() - 1, [&](const Setting& o) { return o.id == other; });
+                        if (at == page.settings.end() - 1) throw std::runtime_error("visibleWhen needs the id of a setting above it");
+                        if (std::find(at->values.begin(), at->values.end(), Plain(value)) == at->values.end()) throw std::runtime_error("visibleWhen: " + Utf8(other) + " never has that value");
+                        s.when.emplace_back(size_t(at - page.settings.begin()), Plain(value));
+                    }
+                }
             } catch (const std::exception& e) {
                 throw std::runtime_error((id && id->type == Json::String ? Utf8(id->text) : "setting " + std::to_string(i + 1)) + ": " + e.what());
             }
@@ -316,6 +414,11 @@ Page ReadManifest(const std::string& utf8, const std::wstring& folder)
 // ---- Values ----
 namespace {
 constexpr size_t kMostIni = 64 * 1024;
+std::wstring Trim(const std::wstring& text)
+{
+    const size_t start = text.find_first_not_of(L" \t");
+    return start == text.npos ? L"" : text.substr(start, text.find_last_not_of(L" \t") - start + 1);
+}
 std::wstring OpenIni(const std::wstring& path)   // a file that isn't there yet is an empty one
 {
     std::string bytes;
@@ -348,28 +451,91 @@ void Take(Setting& s, const std::wstring& value)
         for (size_t i = 0; end != value.c_str() && !*end && i < s.values.size(); ++i) if (std::abs(wcstod(s.values[i].c_str(), nullptr) - v) < 1e-6) s.current = int(i);
     }
     if (s.current >= 0) return;
-    if (s.kind == Setting::Text && value.empty()) {          // left empty by the player, which isn't the default
-        s.values.push_back(L"-");
-        s.current = int(s.values.size() - 1);
-        return;
-    }
-    if (s.gauge || value.empty()) { s.current = s.initial; return; }
+    if (s.gauge || (value.empty() && s.kind != Setting::Text)) { s.current = s.initial; return; }
     s.values.push_back(value);                              // the player's own value stays, and can be seen and kept
     s.current = int(s.values.size() - 1);
 }
+
+// One settings file, whichever kind it is
+struct Open {
+    std::wstring text;
+    bool json = false;
+    Json root;
+    Open(const std::wstring& path, bool is_json) : text(OpenIni(path)), json(is_json)
+    {
+        if (json && text.find_first_not_of(L" \t\r\n\xFEFF") != text.npos) root = ParseJson(text);
+        if (json && root.type != Json::Object && root.type != Json::Null) throw std::runtime_error("must be one { object }");
+    }
+    bool Get(const Setting& s, std::wstring* value) const
+    {
+        if (!json) return Ini(text).Get(s.section, s.key, value);
+        const Json* object = s.section.empty() ? &root : root.Get(s.section.c_str());
+        const Json* v = object ? object->Get(s.key.c_str()) : nullptr;
+        if (!v || v->type == Json::Null || v->type == Json::Array || v->type == Json::Object) return false;
+        *value = Plain(*v);
+        return true;
+    }
+};
+std::wstring JsonLiteral(const Setting& s, int value)
+{
+    const std::wstring& text = s.values[size_t(value)];
+    if (s.kind == Setting::Toggle) return text;
+    if (s.kind == Setting::Number) {                         // the player's own value that isn't a number stays a text
+        wchar_t* end = nullptr;
+        const double v = wcstod(text.c_str(), &end);
+        if (end != text.c_str() && !*end && std::isfinite(v)) return NumberText(v);
+    }
+    return Quote(text);
+}
 }  // namespace
+
+bool Visible(const Page& page, size_t index)
+{
+    for (const auto& [other, value] : page.settings[index].when) {
+        const Setting& o = page.settings[other];
+        if (o.values[size_t(o.current)] != value || !Visible(page, other)) return false;
+    }
+    return true;
+}
+bool SaveTyped(Page& page, size_t index, std::wstring text, std::wstring* why)
+{
+    if (index >= page.settings.size() || !page.settings[index].typed) return false;
+    Setting& s = page.settings[index];
+    int value = -1;
+    if (s.kind == Setting::Number) {
+        std::replace(text.begin(), text.end(), L',', L'.');
+        wchar_t* end = nullptr;
+        const double v = wcstod(text.c_str(), &end);
+        if (end == text.c_str() || *end || !std::isfinite(v)) { if (why) *why = L"\"" + text + L"\" is not a number"; return false; }
+        double best = 0;
+        for (size_t i = 0; i < s.own; ++i) {
+            const double d = std::abs(wcstod(s.values[i].c_str(), nullptr) - v);
+            if (value < 0 || d < best) { value = int(i); best = d; }
+        }
+        return Save(page, index, value, why);
+    }
+    if (text.size() > 24) text.resize(24);
+    if (!s.json && (text != Trim(text) || text.find_first_of(L";#") != text.npos)) {
+        if (why) *why = L"a value in an INI file can't have ; or # in it, or spaces at its ends";
+        return false;
+    }
+    const auto at = std::find(s.values.begin(), s.values.end(), text);
+    value = int(at - s.values.begin());
+    if (at == s.values.end()) s.values.push_back(text);
+    return Save(page, index, value, why);
+}
 
 void LoadValues(Page& page)
 {
     if (page.settings.empty()) return;
     page.error.clear();
-    std::map<std::wstring, std::wstring> files;
+    std::map<std::wstring, Open> files;
     for (Setting& s : page.settings) {
         try {
-            auto [at, fresh] = files.try_emplace(s.file);
-            if (fresh) at->second = OpenIni(s.file);
+            auto at = files.find(s.file);
+            if (at == files.end()) at = files.emplace(s.file, Open(s.file, s.json)).first;
             std::wstring value;
-            if (Ini(at->second).Get(s.section, s.key, &value)) Take(s, value);
+            if (at->second.Get(s, &value)) Take(s, value);
             else { s.values.resize(s.own); s.current = s.initial; }
         } catch (const std::exception& e) {
             page.error = s.file.substr(s.file.find_last_of(L'\\') + 1) + L": " + Wide(e.what());
@@ -384,16 +550,19 @@ bool Save(Page& page, const std::vector<std::pair<size_t, int>>& changes, std::w
     for (const auto& [index, value] : changes) {
         if (index >= page.settings.size()) return false;
         const Setting& s = page.settings[index];
-        if (value < 0 || size_t(value) >= s.values.size() || s.kind == Setting::Text) return false;
+        if (value < 0 || size_t(value) >= s.values.size() ) return false;
         if (std::find(files.begin(), files.end(), s.file) == files.end()) files.push_back(s.file);
     }
     bool ok = true;
     for (const std::wstring& file : files) {
         try {
-            Ini ini(OpenIni(file));
+            const bool json = page.settings[std::find_if(changes.begin(), changes.end(), [&](const auto& c) { return page.settings[c.first].file == file; })->first].json;
+            std::wstring whole = OpenIni(file);
+            Ini ini(json ? L"" : whole);
             for (const auto& [index, value] : changes) {
                 const Setting& s = page.settings[index];
                 if (s.file != file) continue;
+                if (json) { SetJson(&whole, s.section, s.key, JsonLiteral(s, value)); continue; }
                 std::wstring now, text = s.values[size_t(value)];
                 if (s.kind == Setting::Toggle && ini.Get(s.section, s.key, &now)) {   // in the words the file uses
                     if (Same(now, L"1") || Same(now, L"0")) text = value ? L"1" : L"0";
@@ -402,7 +571,8 @@ bool Save(Page& page, const std::vector<std::pair<size_t, int>>& changes, std::w
                 }
                 ini.Set(s.section, s.key, text);
             }
-            if (!WriteFile(file, Utf8(ini.Text()))) throw std::runtime_error("can't be written");
+            if (!data_folder.empty() && !file.compare(0, data_folder.size(), data_folder)) MakeFolders(file.substr(0, file.find_last_of(L'\\')));
+            if (!WriteFile(file, Utf8(json ? whole : ini.Text()))) throw std::runtime_error("can't be written");
             for (const auto& [index, value] : changes) if (page.settings[index].file == file) page.settings[index].current = value;
         } catch (const std::exception& e) {
             if (why) *why = file.substr(file.find_last_of(L'\\') + 1) + L": " + Wide(e.what());

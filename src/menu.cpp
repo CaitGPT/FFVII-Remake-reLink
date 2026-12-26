@@ -1,19 +1,19 @@
 // Puts the mods' pages into the game's own Options screen.
 //
-// The screen is made from data: a list of category numbers, their labels, and a page of options for each. We add a category "Mods" and one
-// category per mod after the game has filled the screen, and only swap which numbers the left list shows. The rows, pop-ups, gauges, help
-// line and sounds are the game's. Everything here runs on the game's thread, inside its own calls to the menu.
+// The screen is made from data: a list of category numbers, their labels, and a page of options for each. We add a category "Mods" after the
+// game has filled the screen, and one category per mod when it is opened, and only swap which numbers the left list shows. The rows,
+// pop-ups, gauges, help line and sounds are the game's. What the rows say and do comes from browser.cpp. Everything here runs on the
+// game's thread, inside its own calls to the menu.
 #include "menu.h"
 #include "layout.h"
-#include "settings.h"
-#include "words.h"
 #include "../third_party/modbase/include/rb.h"
+#include <windows.h>
+#include <shellapi.h>
 #include <algorithm>
 
 namespace relink {
 namespace {
 constexpr uint8_t kOurOption = 0xC8;           // the game's settings stop far below
-constexpr int kMostPages = 100;
 
 struct Name { uint64_t value; };
 using Menu = uint8_t*;
@@ -31,16 +31,21 @@ Array<String>& Labels(Menu m) { return At<Array<String>>(m, 0x4B8); }
 PageMap& Pages(Menu m) { return At<PageMap>(m, 0x4C8); }
 
 Sites sites;
-std::vector<std::wstring> places;
-std::vector<Page> pages;                       // of the menu that is open
-std::vector<std::vector<Window>> windows;      // per page and setting: which part of a long list is shown
-const Words* words = &kWords[0];
-int first = 0;                                 // the number of the category "Mods"; the mods' own follow
+Browser* browser = nullptr;
+std::vector<Entry> entries;                    // the rows of the left list while it shows the mods
+Screen screen;                                 // the page that is open
+std::vector<Window> windows;                   // per row: which part of a long list is shown
+struct Level { std::wstring submenu; int row; };
+std::vector<Level> levels;                     // the way back out of submenus; the last one's submenu is the one shown
+std::wstring open_entry, notice;               // the mod whose page is open; what went wrong with the last change
+bool stale = false;                            // the page is to be made anew
+struct { bool on = false, fresh = false; int row = 0; std::wstring text; } typing;
+int first = 0;                                 // the number of the category "Mods"; the rows of the mod list follow
 Menu current = nullptr;                        // the menu our pages are in
 bool inside = false;                           // the left list shows the mods
 std::vector<uint8_t> main_ids;
 int main_row = 0;
-enum { Nothing, OpenMods, LeaveMods } pending = Nothing;
+enum { Nothing, OpenMods, LeaveMods, Relist } pending = Nothing;
 
 void (*construct)(Menu);
 void (*tick)(Menu, void*, float);
@@ -73,103 +78,123 @@ std::wstring GameText(const wchar_t* id)
 }
 
 // ---- A page's rows ----
-int PageOf(int id) { return id > first && id <= first + int(pages.size()) ? id - first - 1 : -1; }
+bool Ours(int id) { return id > first && id <= first + int(entries.size()); }
 int CategoryId(Menu m) { const auto& ids = Ids(m); const int r = CategoryRow(m); return r >= 0 && r < ids.num ? ids.data[r] : -1; }
-Page* OpenPage(Menu m) { const int p = m == current ? PageOf(CategoryId(m)) : -1; return p < 0 ? nullptr : &pages[size_t(p)]; }
-OptionInfo* Row(Menu m, int row)
+bool Open(Menu m) { return m == current && inside && State(m) != 1 && Ours(CategoryId(m)); }
+::relink::Row* At(int row) { return row >= 0 && size_t(row) < screen.rows.size() ? &screen.rows[size_t(row)] : nullptr; }
+OptionInfo* Info(Menu m, int row)
 {
     Element* e = FindPage(Pages(m), uint8_t(CategoryId(m)));
     return e && row >= 0 && row < e->page.infos.num ? &e->page.infos.data[row] : nullptr;
 }
-bool Fixed(const Setting& s) { return s.kind == Setting::Text; }
-
-// The pop-up of a setting: which value each row stands for; kBefore and kAfter turn the pages of a long list
+// The pop-up of a row: which value each line stands for; kBefore and kAfter turn the pages of a long list
 constexpr int kBefore = -1, kAfter = -2;
-std::vector<int> Rows(const Setting& s, const Window& w)
+std::vector<int> Lines(const ::relink::Row& r, const Window& w)
 {
-    std::vector<int> rows;
-    if (s.kind == Setting::Toggle) return {1, 0};              // On, Off
-    const int n = int(s.values.size());
-    if (!Window::Needed(s.values.size())) { for (int i = 0; i < n; ++i) rows.push_back(i); return rows; }
-    rows.push_back(kBefore);
-    for (int i = 0; i < w.Count(s.values.size()); ++i) rows.push_back(w.start + i);
-    rows.push_back(kAfter);
-    return rows;
+    std::vector<int> lines;
+    const int n = int(r.values.size());
+    if (!Window::Needed(r.values.size())) { for (int i = 0; i < n; ++i) lines.push_back(i); return lines; }
+    lines.push_back(kBefore);
+    for (int i = 0; i < w.Count(r.values.size()); ++i) lines.push_back(w.start + i);
+    lines.push_back(kAfter);
+    return lines;
 }
-std::wstring ValueText(const Setting& s, int row)
-{
-    if (row == kBefore) return words->before;
-    if (row == kAfter) return words->after;
-    if (s.kind == Setting::Toggle) return row ? words->on : words->off;
-    return s.values[size_t(row)];
-}
-void FillValues(OptionInfo& info, const Setting& s, const Window& w)
+void FillValues(OptionInfo& info, const ::relink::Row& r, const Window& w)
 {
     std::vector<std::wstring> texts, helps;
-    for (int row : Rows(s, w)) {
-        texts.push_back(ValueText(s, row));
-        helps.push_back(row < 0 ? words->more_help : s.help);
+    for (int line : Lines(r, w)) {
+        texts.push_back(line == kBefore ? browser->words->before : line == kAfter ? browser->words->after : r.values[size_t(line)]);
+        helps.push_back(line < 0 ? browser->words->more_help : r.help);
     }
     Drop(memory, info.values);
     Drop(memory, info.value_helps);
     info.values = MakeStrings(memory, texts);
     info.value_helps = MakeStrings(memory, helps);
 }
-std::wstring Help(const Setting& s)
+void DropRows(PageData& page)
 {
-    if (Fixed(s)) return std::wstring(words->text_help) + L" " + s.file.substr(s.file.find_last_of(L'\\') + 1);
-    return s.live ? s.help : s.help + L" " + words->restart;
+    for (int32_t i = 0; i < page.infos.num; ++i) {
+        OptionInfo& o = page.infos.data[i];
+        Drop(memory, o.text); Drop(memory, o.help); Drop(memory, o.values); Drop(memory, o.value_helps);
+    }
+    if (page.infos.data) Free(page.infos.data);
+    page.infos = {};
 }
-PageData MakePage(const Page& page, const std::vector<Window>& w)
+void FillPage(Menu m)                          // the open page, from `screen`
 {
-    PageData out{};
-    out.help = MakeString(memory, page.error.empty() ? page.description : page.error);
+    Element* e = FindPage(Pages(m), uint8_t(CategoryId(m)));
+    if (!e) return;
+    DropRows(e->page);
+    windows.assign(screen.rows.size(), {});
     std::vector<OptionInfo> infos;
-    if (!page.error.empty()) {
+    for (size_t n = 0; n < screen.rows.size(); ++n) {
+        const auto& r = screen.rows[n];
+        windows[n].Show(r.current);
         OptionInfo i{};
+        i.kind = r.gauge;
         i.option = kOurOption;
-        i.text = MakeString(memory, words->file);
-        i.help = MakeString(memory, page.error);
-        i.values = MakeStrings(memory, {words->file_value});
-        i.value_helps = MakeStrings(memory, {page.error});
-        infos.push_back(i);
-    } else for (size_t n = 0; n < page.settings.size(); ++n) {
-        const Setting& s = page.settings[n];
-        OptionInfo i{};
-        i.kind = s.gauge;
-        i.option = kOurOption;
-        i.text = MakeString(memory, s.label);
-        i.help = MakeString(memory, Help(s));
-        i.low = s.low; i.high = s.high;
-        if (!s.gauge) FillValues(i, s, w[n]);
+        i.text = MakeString(memory, r.label);
+        i.help = MakeString(memory, r.help);
+        i.low = r.low; i.high = r.high;
+        if (!r.gauge) FillValues(i, r, windows[n]);
         infos.push_back(i);
     }
-    Append(memory, out.infos, infos);
-    return out;
+    Append(memory, e->page.infos, infos);
+}
+void SetHelp(Menu m, int row, const std::wstring& text)
+{
+    if (OptionInfo* info = Info(m, row)) { Drop(memory, info->help); info->help = MakeString(memory, text); }
 }
 
+// A list scrolls when it may not show every row at once: the same three fields the game sets for a long page of options
+void Rows(void* box, int count)
+{
+    const int32_t most = count > 15 ? 15 : 0;
+    if (inside || most || At<int32_t>(box, 0x75C) == 15) {
+        At<int32_t>(box, 0x75C) = most;
+        if (uint8_t* inner = At<uint8_t*>(box, 0x7D8)) {
+            At<int32_t>(inner, 0x734) = most;
+            if (uint8_t* list_box = At<uint8_t*>(inner, 0x4F8)) At<int32_t>(list_box, 0x46C) = most;
+        }
+    }
+    Call<void (*)(void*, int32_t)>(sites.set_count, box, int32_t(count));
+}
 void ShowRows(Menu m, const std::vector<uint8_t>& ids, int row)
 {
     Array<uint8_t> list{};
     Append(memory, list, ids);
     if (Ids(m).data) Free(Ids(m).data);
     Ids(m) = list;
+    CategoryRow(m) = row;
     void* box = Categories(m);
     if (!box) return;
-    // The list scrolls when it may not show every row at once: the same three fields the game sets for a long page of options
-    const int32_t most = ids.size() > 15 ? 15 : 0;
-    uint8_t* inner = At<uint8_t*>(box, 0x7D8);
-    if (inside || most || At<int32_t>(box, 0x75C) == 15) {
-        At<int32_t>(box, 0x75C) = most;
-        if (inner) {
-            At<int32_t>(inner, 0x734) = most;
-            if (uint8_t* list_box = At<uint8_t*>(inner, 0x4F8)) At<int32_t>(list_box, 0x46C) = most;
-        }
-    }
-    Call<void (*)(void*, int32_t)>(sites.set_count, box, int32_t(ids.size()));
+    Rows(box, int(ids.size()));
     Call<void (*)(void*)>(sites.refresh, box);
-    CategoryRow(m) = row;
     Call<void (*)(void*, int32_t, int32_t, uint32_t, uint8_t, void*)>(sites.select, box, 0, row, 0u, uint8_t(0), nullptr);
+}
+// The list of mods, on the row of the entry it showed before
+void ShowMods(Menu m, const std::wstring& at)
+{
+    browser->most = size_t(std::min(255 - first, 128 - Pages(m).num + int(entries.size())) - 1);
+    const size_t had = entries.size();
+    entries = browser->Entries();
+    std::vector<std::pair<uint8_t, PageData>> add;
+    std::vector<String> labels;
+    std::vector<uint8_t> ids;
+    int row = std::min(CategoryRow(m), int(entries.size()) - 1);
+    for (size_t n = 0; n < entries.size(); ++n) {
+        const int id = first + 1 + int(n);
+        ids.push_back(uint8_t(id));
+        if (entries[n].id == at) row = int(n);
+        if (Element* e = FindPage(Pages(m), uint8_t(id))) { DropRows(e->page); Drop(memory, e->page.help); e->page.help = MakeString(memory, entries[n].help); }
+        else { PageData p{}; p.help = MakeString(memory, entries[n].help); add.emplace_back(uint8_t(id), p); }
+        if (id < Labels(m).num) { Drop(memory, Labels(m).data[id]); Labels(m).data[id] = MakeString(memory, entries[n].label); }
+        else labels.push_back(MakeString(memory, entries[n].label));
+    }
+    if (!add.empty() && !AddPages(memory, Pages(m), add)) { rb::Log("no room for the pages"); entries.resize(had); return; }
+    Append(memory, Labels(m), labels);
+    inside = true;
+    ShowRows(m, ids, std::max(0, row));
 }
 void RefreshOptions(Menu m)
 {
@@ -186,28 +211,71 @@ void Title(Menu m, const std::wstring& text)
     String s = MakeString(memory, text);
     Call<void (*)(void*, String*)>(sites.set_text, widget, &s);      // it frees the text itself
 }
-void Change(Menu m, Page& page, const std::vector<std::pair<size_t, int>>& changes)
+// The open page again, after a change
+void Remake(Menu m)
 {
-    std::vector<std::pair<size_t, int>> changed;
-    for (const auto& c : changes) if (c.second != page.settings[c.first].current) changed.push_back(c);
-    if (changed.empty()) return;
-    std::wstring why;
-    Save(page, changed, &why);
-    for (const auto& [n, value] : changed) {
-        const Setting& s = page.settings[n];
-        const bool ok = s.current == value;
-        rb::Log("%s: %s = %s%s%s", Utf8(page.name).c_str(), Utf8(s.key).c_str(), Utf8(s.values[size_t(value)]).c_str(), ok ? "" : " NOT SAVED: ", ok ? "" : Utf8(why).c_str());
-        if (OptionInfo* info = Row(m, int(n))) {
-            Drop(memory, info->help);
-            info->help = MakeString(memory, ok ? Help(s) : std::wstring(words->not_saved) + L" " + why);
-        }
-    }
+    stale = false;
+    screen = browser->Show(open_entry, levels.empty() ? L"" : levels.back().submenu);
+    OptionRow(m) = std::clamp(OptionRow(m), 0, std::max(0, int(screen.rows.size()) - 1));
+    if (!notice.empty()) { if (auto* r = At(OptionRow(m))) r->help = notice; rb::Log("%s", Utf8(notice).c_str()); }
+    notice.clear();
+    FillPage(m);
+    if (void* box = Options(m)) Rows(box, int(screen.rows.size()));
+    RefreshOptions(m);
+    Title(m, screen.title);
 }
+void Settle(Menu m) { if (stale && m == current && State(m) == 2 && !typing.on) Remake(m); }
+void Did(const std::wstring& what, const std::wstring& error)
+{
+    rb::Log("%s: %s%s", Utf8(screen.title).c_str(), Utf8(what).c_str(), error.empty() ? "" : " NOT DONE");
+    notice = error;
+    stale = true;
+}
+
+// ---- Typing ----
+void ShowTyping(Menu m)
+{
+    OptionInfo* info = Info(m, typing.row);
+    if (!info) return;
+    Drop(memory, info->values);
+    info->values = MakeStrings(memory, {typing.on ? typing.text + L"_" : screen.rows[size_t(typing.row)].values[0]});
+    RefreshOptions(m);
+}
+void StopTyping(Menu m, bool take)
+{
+    if (!typing.on) return;
+    typing.on = false;
+    auto* r = At(typing.row);
+    if (take && r) Did(r->label + L" = " + typing.text, r->type(typing.text));
+    else ShowTyping(m);
+}
+bool pad_used = false;                         // the last key came from a controller
+void StartTyping(Menu m, int row)
+{
+    typing = {};
+    typing.on = typing.fresh = true;
+    typing.row = row;
+    typing.text = screen.rows[size_t(row)].draft;
+    ShowTyping(m);
+    if (pad_used && GetModuleHandleW(L"gameoverlayrenderer64.dll")) ShellExecuteW(nullptr, L"open", L"steam://open/keyboard", nullptr, nullptr, SW_SHOWNOACTIVATE);
+}
+std::wstring Characters(uint32_t key)
+{
+    BYTE keys[256]{};
+    for (int k : {VK_SHIFT, VK_CONTROL, VK_MENU, VK_LSHIFT, VK_RSHIFT, VK_LCONTROL, VK_RMENU}) if (GetAsyncKeyState(k) & 0x8000) keys[k] = 0x80;
+    if (GetKeyState(VK_CAPITAL) & 1) keys[VK_CAPITAL] = 1;
+    wchar_t out[8];
+    const int n = ToUnicode(key, MapVirtualKeyW(key, MAPVK_VK_TO_VSC), keys, out, 8, 4);
+    std::wstring text;
+    for (int i = 0; i < n; ++i) if (out[i] >= 32 && out[i] != 127) text += out[i];
+    return text;
+}
+
 // The game opens a pop-up beside its row and has no lists long enough to leave the screen there. Ours move up until they fit.
 void OpenPopup(Menu m, int32_t row)
 {
     option(m, row);
-    const OptionInfo* info = Row(m, row);
+    const OptionInfo* info = Info(m, row);
     void* tree = At<void*>(m, 0x198);
     if (!info || State(m) != 4 || !tree) return;
     void* popup = Call<void* (*)(void*, uintptr_t)>(sites.find_widget, tree, sites.popup_name);
@@ -218,60 +286,43 @@ void OpenPopup(Menu m, int32_t row)
 }
 
 // ---- The game's calls, with ours around them ----
+bool IsKey(const uint8_t* event, uintptr_t name) { return name && At<uint64_t>(const_cast<uint8_t*>(event), 0x20) == *reinterpret_cast<const uint64_t*>(name); }
+// In a state it doesn't know, the game plays the cancel sound for the cancel key, says the key is dealt with and does nothing else
+void* Swallow(Menu m, void* reply, void* geometry, uint8_t* event)
+{
+    const uint8_t state = State(m);
+    State(m) = 0xFF;
+    void* r = key_down(m, reply, geometry, event);
+    State(m) = state;
+    return r;
+}
 void OnConstruct(Menu m)
 {
     construct(m);
-    LARGE_INTEGER t0, t1, f;
-    QueryPerformanceCounter(&t0);
     current = nullptr;
-    inside = false;
+    inside = stale = false;
+    typing.on = false;
     pending = Nothing;
     if (!Ids(m).data || Ids(m).num < 3 || !Labels(m).data || Labels(m).num < 8 || !Pages(m).data || Pages(m).num < 5) {
         rb::Log("the Options screen is not filled as expected (%d categories, %d labels, %d pages): left alone", Ids(m).num, Labels(m).num, Pages(m).num);
         return;
     }
     if (!first) first = Labels(m).num;
-    if (first + 1 + kMostPages > 255) return;
-    words = &WordsFor(GameText(L"$menu_options_0001_0006"));
-
-    // The game makes a new menu on each visit. In one it uses again, our pages of the last time are still there: those are filled anew.
-    std::vector<std::wstring> log;
-    static bool logged = false;
-    pages = FindPages(places, &log);
-    if (!logged) for (const auto& l : log) rb::Log("%s", Utf8(l).c_str());
-    logged = true;
-    if (pages.empty()) return;
-    for (Page& p : pages) if (p.error.empty()) {
-        LoadValues(p);
-        if (!p.error.empty()) rb::Log("%s: %s", Utf8(p.name).c_str(), Utf8(p.error).c_str());
+    if (first > 120) return;
+    browser->words = &WordsFor(GameText(L"$menu_options_0001_0006"));
+    // The game makes a new menu on each visit. In one it uses again, our rows of the last time are still there: those are filled anew.
+    entries.clear();
+    while (FindPage(Pages(m), uint8_t(first + 1 + int(entries.size())))) entries.emplace_back();
+    if (!FindPage(Pages(m), uint8_t(first))) {
+        PageData mods{};
+        mods.help = MakeString(memory, browser->words->mods_help);
+        if (!AddPages(memory, Pages(m), {{uint8_t(first), mods}})) { rb::Log("no room for the pages"); return; }
+        Append(memory, Labels(m), {MakeString(memory, browser->words->mods)});
     }
-    windows.assign(pages.size(), {});
-    for (size_t p = 0; p < pages.size(); ++p)
-        for (const Setting& s : pages[p].settings) { windows[p].emplace_back(); windows[p].back().Show(s.current); }
-
-    PageMap& map = Pages(m);
-    std::vector<std::pair<uint8_t, PageData>> add;
-    std::vector<String> labels;
-    const auto put = [&](int id, const std::wstring& label, PageData page) {
-        if (Element* e = FindPage(map, uint8_t(id))) std::swap(e->page, page);   // the old page's memory is lost, a few kilobytes
-        else add.emplace_back(uint8_t(id), page);
-        if (id < Labels(m).num) { Drop(memory, Labels(m).data[id]); Labels(m).data[id] = MakeString(memory, label); }
-        else labels.push_back(MakeString(memory, label));
-    };
-    PageData mods{};
-    mods.help = MakeString(memory, words->mods_help);
-    put(first, words->mods, mods);
-    for (size_t p = 0; p < pages.size(); ++p) put(first + 1 + int(p), pages[p].name, MakePage(pages[p], windows[p]));
-    if (!AddPages(memory, map, add)) { rb::Log("no room for the pages"); return; }
-    Append(memory, Labels(m), labels);
-
     current = m;
     main_ids.assign(Ids(m).data, Ids(m).data + Ids(m).num);
     main_ids.push_back(uint8_t(first));
     ShowRows(m, main_ids, std::max(0, CategoryRow(m)));
-    QueryPerformanceCounter(&t1);
-    QueryPerformanceFrequency(&f);
-    rb::Log("Options opened: %d mod pages, language %s, %.2f ms", int(pages.size()), Utf8(words->code).c_str(), double(t1.QuadPart - t0.QuadPart) * 1000 / double(f.QuadPart));
 }
 void OnCategory(Menu m, int32_t row, bool b)
 {
@@ -281,123 +332,181 @@ void OnCategory(Menu m, int32_t row, bool b)
         pending = OpenMods;                    // not in the middle of the row's own click
         return;
     }
+    if (inside && size_t(row) < entries.size()) {
+        StopTyping(m, false);
+        CategoryRow(m) = row;
+        open_entry = entries[size_t(row)].id;
+        levels.clear();
+        stale = false;
+        screen = browser->Show(open_entry, L"");
+        FillPage(m);
+    }
     category(m, row, b);
-    if (Page* page = OpenPage(m)) Title(m, page->name);
+    if (Open(m)) Title(m, screen.title);
 }
 void OnTick(Menu m, void* geometry, float seconds)
 {
     tick(m, geometry, seconds);
+    Settle(m);
     if (m != current || pending == Nothing || State(m) != 1) return;
     const auto what = pending;
     pending = Nothing;
-    if (what == OpenMods) {
-        std::vector<uint8_t> ids;
-        for (size_t p = 0; p < pages.size(); ++p) ids.push_back(uint8_t(first + 1 + int(p)));
-        inside = true;
-        ShowRows(m, ids, 0);
-    } else {
+    if (what == LeaveMods) {
         ShowRows(m, main_ids, main_row);
         inside = false;
+        return;
     }
+    if (what == OpenMods) {
+        LARGE_INTEGER t0, t1, f;
+        QueryPerformanceCounter(&t0);
+        browser->Refresh();
+        static bool logged = false;
+        if (!logged) for (const auto& l : browser->log) rb::Log("%s", Utf8(l).c_str());
+        logged = true;
+        CategoryRow(m) = 0;
+        ShowMods(m, L"");
+        QueryPerformanceCounter(&t1);
+        QueryPerformanceFrequency(&f);
+        rb::Log("Mods opened: %d rows, language %s, %.2f ms", int(entries.size()), Utf8(browser->words->code).c_str(), double(t1.QuadPart - t0.QuadPart) * 1000 / double(f.QuadPart));
+        return;
+    }
+    ShowMods(m, open_entry);
 }
 void* OnKeyDown(Menu m, void* reply, void* geometry, uint8_t* event)
 {
     if (m != current) return key_down(m, reply, geometry, event);
     const uint8_t before = State(m);
-    const bool cancel = At<uint64_t>(event, 0x20) == *reinterpret_cast<const uint64_t*>(sites.cancel_key) && !event[0x10];
-    if (inside && before == 1 && cancel) {
-        // In a state it doesn't know, the game plays the cancel sound, says the key is dealt with and does nothing else
-        State(m) = 0xFF;
-        void* r = key_down(m, reply, geometry, event);
-        State(m) = 1;
-        pending = LeaveMods;
+    const bool cancel = IsKey(event, sites.cancel_key) && !event[0x10], fresh = !event[0x10];
+    const uint32_t code = At<uint32_t>(event, 0x3C);
+    pad_used = !code && !cancel;
+    if (typing.on) {
+        if (cancel) StopTyping(m, false);
+        else if (code == VK_RETURN || (IsKey(event, sites.pad_accept) && fresh)) { if (fresh) StopTyping(m, true); }
+        else if (code == VK_BACK || IsKey(event, sites.key_back)) {
+            typing.fresh = false;
+            if (!typing.text.empty()) typing.text.pop_back();
+            ShowTyping(m);
+        } else if (code) {
+            if (const std::wstring c = Characters(code); !c.empty()) {
+                if (typing.fresh) typing.text.clear();
+                typing.fresh = false;
+                if (typing.text.size() + c.size() <= 24) typing.text += c;
+                ShowTyping(m);
+            }
+        }
+        void* r = Swallow(m, reply, geometry, event);
+        Settle(m);
         return r;
     }
-    void* r = key_down(m, reply, geometry, event);
-    if (before == 4 && State(m) == 2) {        // a pop-up was left: back to the part of the list that holds the value in use
-        Page* page = OpenPage(m);
-        const size_t n = size_t(OptionRow(m));
-        if (page && n < page->settings.size() && Window::Needed(page->settings[n].values.size())) {
-            const Setting& s = page->settings[n];
-            Window& w = windows[size_t(page - pages.data())][n];
-            const int shown = w.start;
-            w.Show(s.current);
-            if (OptionInfo* info = Row(m, int(n)); info && w.start != shown) { FillValues(*info, s, w); RefreshOptions(m); }
+    const bool x = fresh && (IsKey(event, sites.key_g) || IsKey(event, sites.pad_left)), y = fresh && (IsKey(event, sites.key_r) || IsKey(event, sites.pad_top));
+    if (inside && before == 1 && (cancel || x || y)) {
+        if (cancel) pending = LeaveMods;
+        else if (const int row = CategoryRow(m); row >= 0 && size_t(row) < entries.size()) {
+            open_entry = entries[size_t(row)].id;
+            const std::wstring error = x ? browser->ToggleFavorite(open_entry) : browser->ToggleOn(open_entry);
+            rb::Log("%s: %s %s", Utf8(entries[size_t(row)].label).c_str(), x ? "favorite" : "on or off", Utf8(error).c_str());
+            pending = Relist;
+        }
+        return Swallow(m, reply, geometry, event);
+    }
+    if (Open(m) && before == 2) {
+        if (cancel && !levels.empty()) {       // out of a submenu
+            OptionRow(m) = levels.back().row;
+            levels.pop_back();
+            stale = true;
+            void* r = Swallow(m, reply, geometry, event);
+            Settle(m);
+            return r;
+        }
+        if (auto* row = At(OptionRow(m)); y && row && row->reset) {
+            Did(row->label + L" reset", row->reset());
+            void* r = Swallow(m, reply, geometry, event);
+            Settle(m);
+            return r;
         }
     }
+    void* r = key_down(m, reply, geometry, event);
+    if (inside && before == 2 && State(m) == 1) pending = Relist;   // names may have changed their marks
+    if (before == 4 && State(m) == 2 && Open(m) && !stale) {   // a pop-up was left: back to the part of the list that holds the value in use
+        const int n = OptionRow(m);
+        if (auto* row = At(n); row && Window::Needed(row->values.size())) {
+            Window& w = windows[size_t(n)];
+            const int shown = w.start;
+            w.Show(row->current);
+            if (OptionInfo* info = Info(m, n); info && w.start != shown) { FillValues(*info, *row, w); RefreshOptions(m); }
+        }
+    }
+    Settle(m);
     return r;
 }
 void OnOption(Menu m, int32_t row)
 {
-    if (Page* page = OpenPage(m)) {
-        if (!page->error.empty() || row < 0 || size_t(row) >= page->settings.size() || Fixed(page->settings[size_t(row)])) return;   // only to read
+    if (!Open(m)) return option(m, row);
+    if (typing.on) { StopTyping(m, false); return; }
+    auto* r = At(row);
+    if (!r) return;
+    switch (r->does) {
+    case ::relink::Row::Read: return;
+    case ::relink::Row::Pick: return OpenPopup(m, row);
+    case ::relink::Row::Press: Did(r->label, r->press()); return;
+    case ::relink::Row::Open: levels.push_back({r->submenu, row}); OptionRow(m) = 0; stale = true; return;
+    case ::relink::Row::Type: OptionRow(m) = row; StartTyping(m, row); return;
     }
-    if (OpenPage(m)) OpenPopup(m, row); else option(m, row);
 }
-void OnApply(Menu m, int32_t row)
+void OnApply(Menu m, int32_t line)
 {
-    Page* page = OpenPage(m);
-    const size_t n = size_t(OptionRow(m));
-    if (page && n < page->settings.size()) {
-        const Setting& s = page->settings[n];
-        Window& w = windows[size_t(page - pages.data())][n];
-        const auto rows = Rows(s, w);
-        if (row < 0 || size_t(row) >= rows.size()) return;
-        if (rows[size_t(row)] < 0) {           // Previous or Next: the same pop-up again, with other values
-            w.Turn(rows[size_t(row)] == kAfter ? 1 : -1, s.values.size());
-            if (OptionInfo* info = Row(m, int(n))) { FillValues(*info, s, w); State(m) = 2; OpenPopup(m, int32_t(n)); }
+    const int n = OptionRow(m);
+    if (auto* r = Open(m) ? At(n) : nullptr) {
+        Window& w = windows[size_t(n)];
+        const auto lines = Lines(*r, w);
+        if (line < 0 || size_t(line) >= lines.size()) return;
+        if (lines[size_t(line)] < 0) {         // Previous or Next: the same pop-up again, with other values
+            w.Turn(lines[size_t(line)] == kAfter ? 1 : -1, r->values.size());
+            if (OptionInfo* info = Info(m, n)) { FillValues(*info, *r, w); State(m) = 2; OpenPopup(m, n); }
             return;
         }
     }
-    apply(m, row);
+    apply(m, line);
+    Settle(m);
 }
 int32_t OnGet(Menu m, uint8_t id, int32_t row)
 {
-    const int p = m == current ? PageOf(id) : -1;
-    if (p < 0) return get(m, id, row);
-    const Page& page = pages[size_t(p)];
-    if (row < 0 || size_t(row) >= page.settings.size() || !page.error.empty()) return 0;
-    const Setting& s = page.settings[size_t(row)];
-    if (s.gauge) return s.low + s.current;
-    const auto rows = Rows(s, windows[size_t(p)][size_t(row)]);
-    const auto it = std::find(rows.begin(), rows.end(), s.current);
-    return it == rows.end() ? -1 : int32_t(it - rows.begin());
+    if (m != current || !inside || !Ours(id)) return get(m, id, row);
+    const auto* r = At(row);
+    if (!r || id != CategoryId(m) || size_t(row) >= windows.size()) return 0;
+    if (r->gauge) return r->low + r->current;
+    const auto lines = Lines(*r, windows[size_t(row)]);
+    const auto it = std::find(lines.begin(), lines.end(), r->current);
+    return it == lines.end() ? -1 : int32_t(it - lines.begin());
 }
 void OnSet(Menu m, uint8_t what, int32_t value)
 {
     if (what != kOurOption) return set(m, what, value);
-    Page* page = OpenPage(m);
-    const size_t n = size_t(OptionRow(m));
-    if (!page || n >= page->settings.size()) return;
-    const Setting& s = page->settings[n];
-    if (s.gauge) { if (value >= s.low && value <= s.high) Change(m, *page, {{n, value - s.low}}); return; }
-    const auto rows = Rows(s, windows[size_t(page - pages.data())][n]);
-    if (value >= 0 && size_t(value) < rows.size() && rows[size_t(value)] >= 0) Change(m, *page, {{n, rows[size_t(value)]}});
+    const int n = OptionRow(m);
+    auto* r = Open(m) ? At(n) : nullptr;
+    if (!r || !r->pick) return;
+    if (r->gauge) value -= r->low;
+    else {
+        const auto lines = Lines(*r, windows[size_t(n)]);
+        value = value >= 0 && size_t(value) < lines.size() ? lines[size_t(value)] : -1;
+    }
+    if (value < 0 || size_t(value) >= r->values.size()) return;
+    if (value == r->current && r->values.size() > 1 && r->does == ::relink::Row::Pick) return;
+    const std::wstring what_text = r->label + L" = " + r->values[size_t(value)];
+    r->current = value;
+    Did(what_text, r->pick(value));
 }
 void OnReset(Menu m)
 {
-    Page* page = OpenPage(m);
-    if (!page) return reset(m);
-    if (!page->error.empty()) return;
-    rb::Log("%s: back to the defaults", Utf8(page->name).c_str());
-    std::vector<std::pair<size_t, int>> defaults;
-    for (size_t n = 0; n < page->settings.size(); ++n) if (!Fixed(page->settings[n])) defaults.emplace_back(n, page->settings[n].initial);
-    Change(m, *page, defaults);
-    for (size_t n = 0; n < page->settings.size(); ++n) {
-        const Setting& s = page->settings[n];
-        if (Fixed(s)) continue;
-        Window& w = windows[size_t(page - pages.data())][n];
-        w.Show(s.current);
-        if (OptionInfo* info = Row(m, int(n)); info && Window::Needed(s.values.size())) FillValues(*info, s, w);
-    }
-    RefreshOptions(m);
+    if (!Open(m)) return reset(m);
+    if (screen.reset_all) Did(L"back to the defaults", screen.reset_all());
 }
 }  // namespace
 
-bool StartMenu(const Sites& found, const std::vector<std::wstring>& mod_places)
+bool StartMenu(const Sites& found, Browser& mods)
 {
     sites = found;
-    places = mod_places;
+    browser = &mods;
     // The one that adds our pages goes last: without it the others only pass calls on
     return rb::Hook("Get", sites.get, OnGet, &get) && rb::Hook("Set", sites.set, OnSet, &set) && rb::Hook("Reset", sites.reset, OnReset, &reset) &&
            rb::Hook("Apply", sites.apply, OnApply, &apply) && rb::Hook("Option", sites.option, OnOption, &option) &&
