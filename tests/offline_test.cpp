@@ -176,6 +176,61 @@ static void Exe(const wchar_t* path)
     for (size_t i = 0; ok && i < 9; ++i) movable &= rb::Movable(v[i]);
     Check("all can be hooked", movable);
 }
+// All mods in one or more Mods folders together: what the list and the pages show, and every value of every row written to a copy of
+// the INI, read back and put back. Nothing in the folders is changed.
+int Together(int n, wchar_t** folders)
+{
+    std::vector<std::wstring> places(folders, folders + n), log;
+    std::vector<Page> pages = FindPages(places, &log);
+    for (const auto& l : log) printf("%s\n", Utf8(l).c_str());
+    for (Page& p : pages) {
+        LoadValues(p);
+        printf("\n== %s (%zu rows): %s\n", Utf8(p.name).c_str(), p.settings.size(), Utf8(p.description).c_str());
+        Check("no error", p.error.empty());
+        if (!p.error.empty()) { printf("     %s\n", Utf8(p.error).c_str()); continue; }
+        for (const Setting& s : p.settings) {
+            const bool text = s.kind == Setting::Text;
+            const wchar_t* row = text ? L"text" : s.kind == Setting::Toggle ? L"on/off" : s.gauge ? L"gauge" : L"list";
+            std::wstring now;
+            std::string bytes;
+            const bool there = relink::ReadFile(s.file, &bytes, 65536) && Ini(Wide(bytes)).Get(s.section, s.key, &now);
+            printf("  %-6ls %-7s %s = %s%s | %s\n", row, s.live ? "live" : "restart", Utf8(s.label).c_str(), Utf8(s.values[size_t(s.current)]).c_str(), there ? "" : " (NOT IN THE FILE)", Utf8(s.help).c_str());
+            const size_t line = s.help.size() + (text || s.live ? 0 : 42);
+            if (line > 150) printf("     LONG: %zu characters at the bottom of the screen\n", line);
+            if (s.label.size() > 28) printf("     LONG: label of %zu characters\n", s.label.size());
+            if (s.help.ends_with(L"\u2026") || s.label.ends_with(L"\u2026")) printf("     CUT OFF\n");
+            if (there && s.current != s.initial) printf("     the file's value is not the default (%s)\n", Utf8(s.values[size_t(s.initial)]).c_str());
+        }
+        // on a copy
+        const std::wstring real = p.settings[0].file, copy = dir + L"\\copy.ini";
+        std::string before, after;
+        if (!relink::ReadFile(real, &before, 65536)) { Check("the INI is there", false); continue; }
+        if (std::any_of(p.settings.begin(), p.settings.end(), [&](const Setting& s) { return s.file != real; })) { printf("     several INI files: values not tried\n"); continue; }
+        relink::WriteFile(copy, before);
+        for (Setting& s : p.settings) s.file = copy;
+        bool written = true, back = true;
+        size_t tried = 0;
+        for (size_t i = 0; i < p.settings.size(); ++i) {
+            if (p.settings[i].kind == Setting::Text) continue;
+            const int was = p.settings[i].current;
+            const size_t values = p.settings[i].values.size();
+            for (size_t v = 0; v <= values; ++v) {
+                const int want = v < values ? int(v) : was;
+                std::wstring why;
+                written &= Save(p, i, want, &why);
+                LoadValues(p);
+                back &= p.error.empty() && p.settings[i].current == want;
+                ++tried;
+            }
+        }
+        printf("     %zu changes tried\n", tried);
+        Check("every value is written and read back", written && back);
+        relink::ReadFile(copy, &after, 65536);
+        Check("the file is the same again at the end", before == after);
+    }
+    printf(failed ? "%d FAILED\n" : "all passed\n", failed);
+    return failed != 0;
+}
 int wmain(int n, wchar_t** args)
 {
     SetPriorityClass(GetCurrentProcess(), IDLE_PRIORITY_CLASS);
@@ -192,6 +247,12 @@ int wmain(int n, wchar_t** args)
     GetTempPathW(MAX_PATH, temp);
     dir = std::wstring(temp) + L"relink-test-" + std::to_wstring(GetCurrentProcessId());
     CreateDirectoryW(dir.c_str(), nullptr);
+    if (n > 2 && std::wstring(args[1]) == L"--mods") {
+        const int bad = Together(n - 2, args + 2);
+        std::error_code ignored;
+        std::filesystem::remove_all(dir, ignored);
+        return bad;
+    }
     Manifests(); Files(); Maps(); Lists();
     for (int i = 1; i < n; ++i) { printf("%ls\n", args[i]); Exe(args[i]); }
     std::error_code ignored;

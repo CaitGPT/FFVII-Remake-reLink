@@ -57,9 +57,11 @@ Mode=Normal
 - **On/Off** is written the way your file has it: `1`/`0`, `true`/`false`, `on`/`off` or `yes`/`no`; `true`/`false` when the key is new.
 - A value that isn't among your choices is shown and kept until the player picks another.
 - Lists of more than 12 values are shown ten at a time.
-- Save the INI as UTF-8. The settings file must be an INI in your mod's own folder; 64 KB at most.
+- Save the INI as UTF-8. The settings file must be an INI with a `[section]`, in the same folder as `reFramework.json`; 64 KB at most.
+- **Older files:** when the section is missing, it is added at the end of the file with the changed key. If your INI had no section before, read the key in the section first, or a player's old line wins.
+- **Lengths:** `name` 28 characters, `label` 40, `help` 160; longer ones are cut off. The help is one line on the screen, and the note about a restart follows it.
 - The labels are shown as you wrote them. This mod's own words follow the game's language.
-- A mistake in the file never stops the game: your page then shows what is wrong and in which line. `offline_test.exe reFramework.json` (from a build) checks a file without the game.
+- A mistake in the file never stops the game: your page then shows what is wrong and in which line. `offline_test.exe reFramework.json` (from a build) checks a file without the game. `offline_test.exe --mods <a Mods folder>` checks all mods in it together, and tries every value on a copy of their INI files.
 
 ## Differences from reLink for REBIRTH
 
