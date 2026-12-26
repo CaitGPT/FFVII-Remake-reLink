@@ -1,27 +1,38 @@
 # reLink for Remake
 
-A **Mods** entry in the Options screen of FINAL FANTASY VII REMAKE INTERGRADE. Each mod that has a small description file gets a page of settings there, made of the game's own rows, lists and gauges. It works with keyboard and controller, and changes are written to the mod's own INI file.
+Native mod settings for FINAL FANTASY VII REMAKE INTERGRADE. Open **Options → Mods** at the title screen or **System → Options → Mods** in game.
 
-It is our Remake version of [reLink](https://github.com/SkylerWallace/reLink) by SkylerWallace, which does this for REBIRTH. The description file is the same, so a mod with versions for both games needs one description. The settings format, its defaults and the INI code come from reLink (MIT); the menu code is new, because the two games' menus are different.
+This is the Remake counterpart of [reLink](https://github.com/SkylerWallace/reLink) by SkylerWallace, the mod manager for REBIRTH ([Nexus](https://www.nexusmods.com/finalfantasy7rebirth/mods/2635)). SkylerWallace is the original author and co-owner of this version. A mod's page comes from the same kind of file, `reFramework.json`.
 
-It does not need UE4SS and runs beside it. It was written by an AI (Claude), directed by CaitGPT.
+[Download](https://github.com/CaitGPT/FFVII-Remake-reLink/releases/latest) · [Nexus Mods](https://www.nexusmods.com/finalfantasy7remake/mods/2333) · [Report a bug](https://github.com/CaitGPT/FFVII-Remake-reLink/issues)
 
-**State: 1.0.0 in testing, not released.** What has been tested is in [docs/TESTS.md](docs/TESTS.md).
+## What it does
+
+- Adds **Mods** as the last row of Options. Each mod with a page has a row there.
+- On/Off, lists and gauges are the game's own. Keyboard and controller work as in the rest of the menu.
+- A change is written to the mod's own INI file at once. The help line says when a setting needs a restart.
+- **Reset All** puts one mod's page back to its defaults.
+
+It has settings pages only. The profiles, load order and archive tools of reLink for REBIRTH are not in this version.
+
+**Mods with a page:** [Combat Shortcuts](https://www.nexusmods.com/finalfantasy7remake/mods/2325) 1.1.0.
 
 ## Install
 
-Put the `End` folder of the zip into the game's folder. It holds:
+Needs no UE4SS and runs beside it. Individual mods can still need their own loader.
+
+Close the game. Put the `End` folder of the zip into the game's folder and merge it. The zip also has instructions for Vortex.
 
 | File | What it is |
 | --- | --- |
-| `End\Binaries\Win64\d3d9.dll` | the starter our mods share; keep it if you already have it from another one |
+| `End\Binaries\Win64\d3d9.dll` | the starter; if another mod's `d3d9.dll` is already there, only one of the two can be used |
 | `End\Mods\reLink\reLink.mod.dll` | this mod |
 
-To remove it, delete `End\Mods\reLink`.
+To remove it, delete `End\Mods\reLink`. Delete `d3d9.dll` too, unless another of our mods uses it. Your mods keep their settings.
 
-## Use
+## Tested
 
-Options, then **Mods**, then the mod. "Reset All" puts that mod's page back to its defaults. Settings that need a restart say so in the help line at the bottom.
+Epic Games version, 25 and 26 December 2026, with keyboard and with controllers made in software, with and without UE4SS 4.0.0, and with six of our mods together. The code it needs was also found in seven Steam versions of the game's EXE, but it has not been run on Steam. Not tested: a real controller, INTERmission, and the game in a language other than English. Details: [docs/TESTS.md](docs/TESTS.md).
 
 ## Make a page for your mod
 
@@ -29,6 +40,7 @@ Options, then **Mods**, then the mod. "Reset All" puts that mod's page back to i
 
 ## More
 
-- [docs/HOW-IT-WORKS.md](docs/HOW-IT-WORKS.md)
-- Build: `Build.ps1` (Visual Studio 2022 build tools, CMake, Ninja). It also runs the offline tests.
-- Licence: MIT. The game belongs to Square Enix; there are no game files here.
+- [How it works](docs/HOW-IT-WORKS.md)
+- Build: `Build.ps1` (Visual Studio 2022 build tools, CMake, Ninja). It also runs the offline tests. `Pack.py` makes the zip.
+- Written and tested by an AI (Claude, by Anthropic), directed by CaitGPT. The menu code and the loader are ours; the settings format, its defaults and the INI code come from reLink.
+- Licence: MIT. The game belongs to Square Enix. There are no game files here.

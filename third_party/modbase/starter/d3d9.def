@@ -1,0 +1,19 @@
+LIBRARY d3d9
+EXPORTS
+    Direct3DCreate9On12 = p_Create9On12 @20
+    Direct3DCreate9On12Ex = p_Create9On12Ex @21
+    Direct3DShaderValidatorCreate9 = p_ShaderValidatorCreate9 @24
+    PSGPError = p_PSGPError @25
+    PSGPSampleTexture = p_PSGPSampleTexture @26
+    D3DPERF_BeginEvent = p_BeginEvent @27
+    D3DPERF_EndEvent = p_EndEvent @28
+    D3DPERF_GetStatus = p_GetStatus @29
+    D3DPERF_QueryRepeatFrame = p_QueryRepeatFrame @30
+    D3DPERF_SetMarker = p_SetMarker @31
+    D3DPERF_SetOptions = p_SetOptions @32
+    D3DPERF_SetRegion = p_SetRegion @33
+    DebugSetLevel = p_DebugSetLevel @34
+    DebugSetMute = p_DebugSetMute @35
+    Direct3D9EnableMaximizedWindowedModeShim = p_MaximizedShim @36
+    Direct3DCreate9 = p_Create9 @37
+    Direct3DCreate9Ex = p_Create9Ex @38

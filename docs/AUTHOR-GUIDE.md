@@ -66,4 +66,4 @@ Mode=Normal
 
 ## Differences from reLink for REBIRTH
 
-This version has settings pages only. `icon`, `group`, `page`, `visibleWhen` and `manager` are accepted and ignored: every setting is shown, in the order of the file. JSON settings files, profiles, load order and archives are not supported.
+This version has settings pages only. `icon`, `group`, `page`, `visibleWhen` and `manager` are accepted and ignored: every setting is shown, in the order of the file. Every setting needs an INI file, and only `"control": "text"` is known. JSON settings files, profiles, load order and archives are not supported.
