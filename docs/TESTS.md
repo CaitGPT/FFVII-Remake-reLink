@@ -24,4 +24,19 @@ Without UE4SS (its loader set aside, one start): the menu was ready in 0.2 s. Fr
 
 Found and fixed there: a long list on a low row ran off the screen; Reset All wrote the file once per setting.
 
-Not tested: Steam, a real controller, another text language than English in the game, INTERmission.
+## With six mods, 2026-12-26
+
+Epic version, UE4SS 4.0.0, four starts, keyboard and an Xbox type controller made in software. Mods: Combat Shortcuts 1.1.0, Hide Field Icons 1.1.0, Natural Chatter 1.1.0 (test build), OG Summoning Mechanics 1.1.0, and Mastering Materia 1.0.0 and Materia Loadouts 1.0.0, which have no page.
+
+- All six started together without errors. The first opening of Options with four pages took 68 ms
+- Every on/off and list row was changed on its page and written to the INI. Three mods took changes within about a second, with Options still open; Hide Field Icons after a restart, as its page says
+- Key and button rows only show their text
+- OG Summoning's own settings window and its page showed the same values after a change on either side
+- Reset All, tried on Combat Shortcuts, left the other mods' files alone
+- All values were kept after a restart. Settings from the mods' older versions were carried over
+- Without reLink the mods worked with their own keys and windows
+- Four normal closes, no crash
+
+Not tested: a fight with changed settings, a Materia reaching its top level, saving or applying a loadout.
+
+Not tested in any session: Steam, a real controller, another text language than English in the game, INTERmission.
