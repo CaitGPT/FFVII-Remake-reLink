@@ -218,13 +218,15 @@ int Together(int n, wchar_t** folders)
         DeleteFileW(copy.c_str());
         if (exists) relink::WriteFile(copy, before);
         for (Setting& s : p.settings) s.file = copy;
-        bool written = true, back = true;
+        bool written = true, back = true, same = exists;
         size_t tried = 0;
         for (size_t i = 0; i < p.settings.size(); ++i) {
             if (p.settings[i].kind == Setting::Text) continue;
             const int was = p.settings[i].current;
-            const size_t values = p.settings[i].values.size();
-            for (size_t v = 0; v <= values; ++v) {
+            const size_t values = p.settings[i].own;             // a value of the player's own that isn't on the list goes when another is picked
+            const bool own = size_t(was) >= values;
+            same &= !own;
+            for (size_t v = 0; v < values + !own; ++v) {
                 const int want = v < values ? int(v) : was;
                 std::wstring why;
                 written &= Save(p, i, want, &why);
@@ -236,7 +238,7 @@ int Together(int n, wchar_t** folders)
         printf("     %zu changes tried\n", tried);
         Check("every value is written and read back", written && back);
         relink::ReadFile(copy, &after, 65536);
-        if (exists) Check("the file is the same again at the end", before == after);
+        if (same) Check("the file is the same again at the end", before == after);
     }
     printf(failed ? "%d FAILED\n" : "all passed\n", failed);
     return failed != 0;
