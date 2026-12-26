@@ -176,6 +176,14 @@ static void Exe(const wchar_t* path)
     for (size_t i = 0; ok && i < 9; ++i) movable &= rb::Movable(v[i]);
     Check("all can be hooked", movable);
 }
+void EmptyText()
+{
+    Page p = ReadManifest(R"({"id":"a.b","config":{"file":"e.ini","section":"S"},"settings":[{"id":"K","default":"O","control":"text"},{"id":"M","default":"A","choices":["A","B"]}]})", dir);
+    auto shown = [&](const char* ini) { relink::WriteFile(dir + L"\\e.ini", ini); LoadValues(p); return p.error.empty() ? p.settings[0].values[size_t(p.settings[0].current)] : std::wstring(L"error"); };
+    Check("text row: set, empty, missing", shown("[S]\nK=F6\n") == L"F6" && shown("[S]\nK=\n") == L"-" && shown("[S]\n") == L"O");
+    shown("[S]\nM=\n");
+    Check("an empty list value is the default", p.settings[1].current == 0);
+}
 // All mods in one or more Mods folders together: what the list and the pages show, and every value of every row written to a copy of
 // the INI, read back and put back. Nothing in the folders is changed.
 int Together(int n, wchar_t** folders)
@@ -204,9 +212,11 @@ int Together(int n, wchar_t** folders)
         // on a copy
         const std::wstring real = p.settings[0].file, copy = dir + L"\\copy.ini";
         std::string before, after;
-        if (!relink::ReadFile(real, &before, 65536)) { Check("the INI is there", false); continue; }
+        const bool exists = relink::ReadFile(real, &before, 65536);
+        if (!exists) printf("     no INI in this folder: the defaults, and it is made at the first change\n");
         if (std::any_of(p.settings.begin(), p.settings.end(), [&](const Setting& s) { return s.file != real; })) { printf("     several INI files: values not tried\n"); continue; }
-        relink::WriteFile(copy, before);
+        DeleteFileW(copy.c_str());
+        if (exists) relink::WriteFile(copy, before);
         for (Setting& s : p.settings) s.file = copy;
         bool written = true, back = true;
         size_t tried = 0;
@@ -226,7 +236,7 @@ int Together(int n, wchar_t** folders)
         printf("     %zu changes tried\n", tried);
         Check("every value is written and read back", written && back);
         relink::ReadFile(copy, &after, 65536);
-        Check("the file is the same again at the end", before == after);
+        if (exists) Check("the file is the same again at the end", before == after);
     }
     printf(failed ? "%d FAILED\n" : "all passed\n", failed);
     return failed != 0;
@@ -253,7 +263,7 @@ int wmain(int n, wchar_t** args)
         std::filesystem::remove_all(dir, ignored);
         return bad;
     }
-    Manifests(); Files(); Maps(); Lists();
+    Manifests(); Files(); Maps(); Lists(); EmptyText();
     for (int i = 1; i < n; ++i) { printf("%ls\n", args[i]); Exe(args[i]); }
     std::error_code ignored;
     std::filesystem::remove_all(dir, ignored);

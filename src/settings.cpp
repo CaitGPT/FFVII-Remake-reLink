@@ -348,6 +348,11 @@ void Take(Setting& s, const std::wstring& value)
         for (size_t i = 0; end != value.c_str() && !*end && i < s.values.size(); ++i) if (std::abs(wcstod(s.values[i].c_str(), nullptr) - v) < 1e-6) s.current = int(i);
     }
     if (s.current >= 0) return;
+    if (s.kind == Setting::Text && value.empty()) {          // left empty by the player, which isn't the default
+        s.values.push_back(L"-");
+        s.current = int(s.values.size() - 1);
+        return;
+    }
     if (s.gauge || value.empty()) { s.current = s.initial; return; }
     s.values.push_back(value);                              // the player's own value stays, and can be seen and kept
     s.current = int(s.values.size() - 1);

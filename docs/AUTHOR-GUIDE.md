@@ -55,6 +55,7 @@ Mode=Normal
 - **Live changes:** a change is written to the INI at once. Read the file again when its time stamp changes, about once a second, and mark those settings `"live"`.
 - **Your INI stays yours:** only the changed value is replaced. Comments, order and line ends stay. A key that isn't there counts as its default, and is added when the player changes it.
 - **On/Off** is written the way your file has it: `1`/`0`, `true`/`false`, `on`/`off` or `yes`/`no`; `true`/`false` when the key is new.
+- A text row whose value is empty in the file shows "-".
 - A value that isn't among your choices is shown and kept until the player picks another.
 - Lists of more than 12 values are shown ten at a time.
 - Save the INI as UTF-8. The settings file must be an INI with a `[section]`, in the same folder as `reFramework.json`; 64 KB at most.
