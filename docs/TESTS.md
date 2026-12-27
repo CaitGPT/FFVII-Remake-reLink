@@ -61,7 +61,7 @@ Not tested in the game: the quick key in a fight, in a cutscene or on a keyboard
 
 ## Version 1.2.0, 2026-12-27
 
-Epic version, beside UE4SS 4.0.0 and once without it, nine starts. Combat Shortcuts, Hide Field Icons and up to 16 test mods, so up to 23 rows in the list. Keyboard, and an Xbox type controller made in software for a few steps.
+Epic version, beside UE4SS 4.0.0 and twice without it, eleven starts. Combat Shortcuts, Hide Field Icons and up to 16 test mods, so up to 23 rows in the list. Keyboard, and an Xbox type controller made in software for a few steps.
 
 - Symbols, a banner and previews: right colours, dimmed behind an open page, in place while the list scrolls. A picture that is missing leaves the place empty
 - One-press On/Off, a row per choice, and a page of choices that is narrowed by typing
