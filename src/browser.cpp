@@ -5,7 +5,8 @@
 
 namespace relink {
 namespace {
-const std::wstring kSearch = L"*search", kTools = L"*tools", kRestart = L"*restart", kOrder = L"order";
+const std::wstring kSearch = L"*search", kTools = L"*tools", kRestart = L"*restart", kOrder = L"order", kFolders = L"folders";
+constexpr wchar_t kChoices = L'?';               // the submenu "?2" holds the choices of the third setting
 bool Holds(const std::wstring& text, const std::wstring& part) { return Lower(text).find(part) != std::wstring::npos; }
 std::wstring LastPart(const std::wstring& path) { return path.substr(path.find_last_of(L"\\/") + 1); }
 bool Below(const std::wstring& path, const std::wstring& parent)   // is `path` a submenu at or under `parent`
@@ -21,15 +22,12 @@ std::wstring Join(const std::vector<std::wstring>& all, size_t most)
 std::wstring Id(const Setting& s) { return Lower(s.file) + L"|" + Lower(s.section) + L"|" + Lower(s.key); }
 }  // namespace
 
-void Browser::Look()
+void Browser::Look(Places where)
 {
     std::map<std::wstring, std::vector<std::wstring>> found;
-    const std::wstring paks = library.Where().paks;
-    for (const Mod& m : FindMods(library.Where())) for (const auto& f : m.files) if (m.kind == Mod::Archive) {
-        std::wstring path = paks + L"\\" + f;
-        std::replace(path.begin(), path.end(), L'/', L'\\');
+    for (const Mod& m : FindMods(where, &library.Used())) for (const auto& f : m.files) if (m.kind == Mod::Archive) {
         auto& all = found[m.key];
-        for (auto& name : ArchiveFiles(path)) all.push_back(std::move(name));
+        for (auto& name : ArchiveFiles(FullPath(where, f))) all.push_back(std::move(name));
     }
     std::lock_guard<std::mutex> hold(lock);
     contents = std::move(found);
@@ -37,7 +35,9 @@ void Browser::Look()
 void Browser::Refresh()
 {
     log.clear();
-    pages = FindPages(places, &log);
+    std::vector<std::wstring> all = places;
+    all.insert(all.end(), library.Where().extra.begin(), library.Where().extra.end());
+    pages = FindPages(all, &log);
     for (Page& p : pages) if (p.error.empty()) {
         LoadValues(p);
         for (const Setting& s : p.settings) if (!s.live && p.error.empty()) first_values.try_emplace(Id(s), s.values[size_t(s.current)]);
@@ -48,8 +48,9 @@ void Browser::Refresh()
         Item item{std::move(m)};
         for (size_t p = 0; p < pages.size(); ++p) {
             const std::wstring a = Lower(pages[p].folder), b = Lower(item.mod.folder);
-            if (item.mod.kind == Mod::Archive || used[p] || a.compare(0, b.size(), b) || (a.size() > b.size() && a[b.size()] != L'\\')) continue;
+            if ((item.mod.kind == Mod::Archive && !item.mod.ours) || used[p] || a.compare(0, b.size(), b) || (a.size() > b.size() && a[b.size()] != L'\\')) continue;
             used[p] = true;
+            if (pages[p].settings.empty() && pages[p].error.empty()) break;   // it only says who made it, and the mod has that already
             item.page = int(p);
             item.mod.name = pages[p].name; item.mod.author = pages[p].author; item.mod.version = pages[p].version; item.mod.description = pages[p].description;
             break;
@@ -62,6 +63,7 @@ void Browser::Refresh()
         item.mod.key = L"page:" + (pages[p].id.empty() ? Lower(LastPart(pages[p].folder)) : Lower(pages[p].id));
         item.mod.name = pages[p].name; item.mod.author = pages[p].author; item.mod.version = pages[p].version; item.mod.description = pages[p].description;
         item.mod.folder = pages[p].folder;
+        item.mod.id = pages[p].id; item.mod.icon = pages[p].icon; item.mod.banner = pages[p].banner;
         item.mod.on = item.mod.running = true;
         item.mod.favorite = library.IsFavorite(item.mod.key);
         item.page = int(p);
@@ -92,7 +94,7 @@ bool Browser::Waits(const Page& page) const
 }
 bool Browser::Pending() const
 {
-    return library.OrderPending() || library.Current() != library.Running() || std::any_of(items.begin(), items.end(), [&](const Item& i) { return Waits(i); });
+    return library.OrderPending() || library.FoldersPending() || library.Current() != library.Running() || std::any_of(items.begin(), items.end(), [&](const Item& i) { return Waits(i); });
 }
 std::vector<const Browser::Item*> Browser::Matching() const
 {
@@ -116,18 +118,21 @@ std::vector<Entry> Browser::Entries() const
     std::vector<Entry> out;
     const auto found = Matching();
     const bool narrowed = filter != All || !search.empty();
-    out.push_back({kSearch, std::wstring(W(Say::Search)) + (narrowed ? L" (" + std::to_wstring(found.size()) + L")" : L""), W(Say::SearchHelp)});
-    out.push_back({kTools, L"reLink", W(Say::ToolsHelp)});
-    if (Pending()) out.push_back({kRestart, W(Say::Restart), W(Say::RestartHelp)});
+    out.push_back({kSearch, std::wstring(W(Say::Search)) + (narrowed ? L" (" + std::to_wstring(found.size()) + L")" : L""), W(Say::SearchHelp), L"search"});
+    const std::wstring newest = newer ? newer() : L"";
+    out.push_back({kTools, newest.empty() ? std::wstring(L"reLink") : L"reLink [" + newest + L"]", newest.empty() ? W(Say::ToolsHelp) : W(Say::NewVersionHelp), L"utility"});
+    if (Pending()) out.push_back({kRestart, W(Say::Restart), W(Say::RestartHelp), L"restart"});
     for (const Item* i : found) {
         if (out.size() >= most) break;
         const Mod& m = i->mod;
         std::wstring label = (m.favorite ? L"★ " : L"") + m.name;
         if (library.Failed(m.key)) label += std::wstring(L" [") + W(Say::Failed) + L"]";
+        else if (m.ours && m.on && m.Blocked()) label += std::wstring(L" [") + W(Say::Blocked) + L"]";
         else if (Waits(*i)) label += std::wstring(L" [") + W(Say::Waiting) + L"]";
         else if (!m.on) label += std::wstring(L" [") + words->off + L"]";
         const std::wstring help = i->page >= 0 && !pages[size_t(i->page)].error.empty() ? pages[size_t(i->page)].error : m.description;
-        out.push_back({m.key, label, help.empty() ? std::wstring(W(Say::ListKeys)) : help.size() < 70 ? help + L"  " + W(Say::ListKeys) : help});
+        out.push_back({m.key, label, help.empty() ? std::wstring(W(Say::ListKeys)) : help.size() < 70 ? help + L"  " + W(Say::ListKeys) : help,
+                       !m.icon.empty() ? m.icon : m.kind == Mod::Archive ? L"archive" : m.kind == Mod::Plugin ? L"plugin" : m.kind == Mod::Ue4ss ? L"script" : L"gameplay", m.banner});
     }
     return out;
 }
@@ -144,8 +149,23 @@ std::wstring Browser::ToggleOn(const std::wstring& entry)
     Item* i = Find(entry);
     if (!i || !i->mod.switchable) return L"";
     std::wstring why;
-    if (!library.Switch(i->mod, !i->mod.on, &why)) return std::wstring(words->not_saved) + L" " + why;
+    const Mod before = i->mod;
+    if (!library.Switch(before, !before.on, &why)) return std::wstring(words->not_saved) + L" " + why;
     Refresh();
+    // A plugin that can come and go does so at once, and those that need it with it
+    if (run) for (int again = 0; again < 8; ++again) {
+        bool any = false;
+        const auto needs = [](const Mod& a, const Mod& b) { return std::any_of(a.management.needs.begin(), a.management.needs.end(), [&](const auto& id) { return !_wcsicmp(id.c_str(), b.id.c_str()); }); };
+        for (const Item& o : items) {
+            const Mod& m = o.mod;
+            if (!m.ours || !m.management.hot || !m.Pending() || library.Failed(m.key)) continue;
+            // starts after what it needs, stops before it
+            if (std::any_of(items.begin(), items.end(), [&](const Item& x) { return m.running ? x.mod.running && needs(x.mod, m) : !x.mod.running && needs(m, x.mod); })) continue;
+            any |= run(m.key, !m.running);
+        }
+        if (!any) break;
+        Refresh();
+    }
     return L"";
 }
 
@@ -158,10 +178,13 @@ Row Browser::Info(const std::wstring& label, const std::wstring& value, const st
 }
 std::wstring Browser::Change(size_t page, const std::vector<std::pair<size_t, int>>& changes)
 {
-    std::vector<std::pair<size_t, int>> changed;
-    for (const auto& c : changes) if (c.second != pages[page].settings[c.first].current) changed.push_back(c);
+    std::vector<std::pair<size_t, int>> now;
+    for (const auto& c : changes) if (c.second != pages[page].settings[c.first].current) now.push_back(c);
     std::wstring why;
-    if (changed.empty() || Save(pages[page], changed, &why)) return L"";
+    if (now.empty()) return L"";
+    const bool ok = Save(pages[page], now, &why);
+    if (changed) for (const auto& [n, v] : now) if (const Setting& s = pages[page].settings[n]; s.live && s.current == v) changed(pages[page], s);
+    if (ok) return L"";
     return std::wstring(words->not_saved) + L" " + why;
 }
 Row Browser::SettingRow(size_t p, size_t n)
@@ -171,6 +194,7 @@ Row Browser::SettingRow(size_t p, size_t n)
     r.label = s.label;
     r.help = s.live ? s.help : s.help + L" " + words->restart;
     r.reset = [this, p, n] { return Change(p, {{n, pages[p].settings[n].initial}}); };
+    r.picture = s.preview;
     if (s.typed) {
         r.does = Row::Type;
         r.draft = s.values[size_t(s.current)];
@@ -178,8 +202,22 @@ Row Browser::SettingRow(size_t p, size_t n)
         r.help += std::wstring(L" ") + W(Say::TypeKeys);
         r.type = [this, p, n](const std::wstring& text) {
             std::wstring why;
-            return SaveTyped(pages[p], n, text, &why) ? L"" : std::wstring(words->not_saved) + L" " + why;
+            if (!SaveTyped(pages[p], n, text, &why)) return std::wstring(words->not_saved) + L" " + why;
+            if (changed && pages[p].settings[n].live) changed(pages[p], pages[p].settings[n]);
+            return std::wstring();
         };
+        return r;
+    }
+    if (s.control == Setting::Check) {
+        r.does = Row::Press;
+        r.values = {s.current ? words->on : words->off};
+        r.press = [this, p, n] { return Change(p, {{n, !pages[p].settings[n].current}}); };
+        return r;
+    }
+    if (s.control == Setting::Search) {
+        r.does = Row::Open;
+        r.values = {s.values[size_t(s.current)] + L"  ›"};
+        r.submenu = kChoices + std::to_wstring(n);
         return r;
     }
     r.does = Row::Pick;
@@ -195,8 +233,38 @@ Row Browser::SettingRow(size_t p, size_t n)
     }
     return r;
 }
+Row Browser::ChoiceRow(size_t p, size_t n, int v)            // one choice as a row of its own
+{
+    const Setting& s = pages[p].settings[n];
+    Row r;
+    r.does = Row::Press;
+    r.values = {(s.current == v ? L"● " : L"○ ") + s.values[size_t(v)]};
+    r.help = s.live ? s.help : s.help + L" " + words->restart;
+    r.picture = s.preview;
+    r.press = [this, p, n, v] { return Change(p, {{n, v}}); };
+    r.reset = [this, p, n] { return Change(p, {{n, pages[p].settings[n].initial}}); };
+    return r;
+}
+void Browser::ChoiceRows(Screen& screen, size_t p, size_t n)
+{
+    if (n >= pages[p].settings.size()) return;
+    const Setting& s = pages[p].settings[n];
+    const std::wstring here = pages[p].id + L"|" + s.id;
+    if (choice_page != here) { choice_page = here; choice_filter.clear(); }
+    screen.title = s.label;
+    Row f;
+    f.does = Row::Type; f.label = W(Say::SearchText); f.draft = choice_filter; f.values = {choice_filter.empty() ? L"-" : choice_filter};
+    f.help = std::wstring(W(Say::ChoiceHelp)) + L" " + W(Say::TypeKeys);
+    f.type = [this](const std::wstring& t) { choice_filter = t; return std::wstring(); };
+    f.reset = [this] { choice_filter.clear(); return std::wstring(); };
+    f.picture = s.preview;
+    screen.rows.push_back(f);
+    for (size_t v = 0; v < s.values.size(); ++v) if (choice_filter.empty() || Holds(s.values[v], Lower(choice_filter))) screen.rows.push_back(ChoiceRow(p, n, int(v)));
+    screen.reset_all = [this, p, n] { return Change(p, {{n, pages[p].settings[n].initial}}); };
+}
 void Browser::SettingRows(Screen& screen, size_t p, const std::wstring& submenu)
 {
+    if (!submenu.empty() && submenu[0] == kChoices) return ChoiceRows(screen, p, size_t(_wtoi(submenu.c_str() + 1)));
     const Page& page = pages[p];
     std::set<std::wstring> linked;
     std::wstring group;
@@ -222,7 +290,11 @@ void Browser::SettingRows(Screen& screen, size_t p, const std::wstring& submenu)
         }
         group = s.group;
         if (!s.group.empty() && folded.count(fold)) continue;
-        screen.rows.push_back(SettingRow(p, n));
+        if (s.control != Setting::Radio) { screen.rows.push_back(SettingRow(p, n)); continue; }
+        for (size_t v = 0; v < s.values.size(); ++v) {
+            screen.rows.push_back(ChoiceRow(p, n, int(v)));
+            if (!v) screen.rows.back().label = s.label;
+        }
     }
     screen.reset_all = [this, p, submenu] {
         std::vector<std::pair<size_t, int>> all;
@@ -236,11 +308,29 @@ Screen Browser::ModScreen(Item& item, const std::wstring& submenu)
     Screen s;
     s.title = submenu.empty() ? m.name : submenu.substr(submenu.find_last_of(L'/') + 1);
     s.help = m.description;
+    s.picture = m.banner;
     if (submenu.empty() && m.switchable) {
         Row r;
         r.does = Row::Pick; r.label = W(Say::Enabled); r.values = {words->on, words->off}; r.current = m.on ? 0 : 1;
-        r.help = std::wstring(W(Say::EnabledHelp)) + L" " + words->restart;
+        r.help = m.management.hot && m.ours ? std::wstring(W(Say::EnabledHelp)) : std::wstring(W(Say::EnabledHelp)) + L" " + words->restart;
         r.pick = [this, id = m.key](int v) { Item* i = Find(id); return i && i->mod.on != !v ? ToggleOn(id) : std::wstring(); };
+        s.rows.push_back(r);
+    }
+    if (submenu.empty() && !m.lacks.empty()) s.rows.push_back(Info(W(Say::Needs), Join(m.lacks, 1), Join(m.lacks, 4) + L". " + W(Say::NeedsHelp)));
+    if (submenu.empty() && !m.clashes.empty()) s.rows.push_back(Info(W(Say::Clashes), Join(m.clashes, 1), Join(m.clashes, 4) + L". " + W(Say::ClashesHelp)));
+    if (submenu.empty() && !m.variant.empty()) {
+        Row r;
+        const auto& all = m.management.variants;
+        r.does = Row::Pick; r.label = W(Say::Variant); r.values = all; r.current = int(std::find(all.begin(), all.end(), m.variant) - all.begin());
+        r.help = std::wstring(W(Say::VariantHelp)) + L" " + words->restart;
+        const auto pick = [this, id = m.key](int v) {
+            Item* i = Find(id);
+            std::wstring why;
+            if (!i || library.SetVariant(i->mod, i->mod.management.variants[size_t(v)], &why)) { Refresh(); return std::wstring(); }
+            return std::wstring(words->not_saved) + L" " + why;
+        };
+        r.pick = pick;
+        r.reset = [pick] { return pick(0); };
         s.rows.push_back(r);
     }
     if (item.page >= 0) {
@@ -254,7 +344,9 @@ Screen Browser::ModScreen(Item& item, const std::wstring& submenu)
     f.pick = [this, id = m.key](int v) { Item* i = Find(id); return i && i->mod.favorite != !v ? ToggleFavorite(id) : std::wstring(); };
     s.rows.push_back(f);
     const Say kind = m.kind == Mod::Archive ? Say::KindArchive : m.kind == Mod::Plugin ? Say::KindPlugin : m.kind == Mod::Ue4ss ? Say::KindUe4ss : Say::KindPage;
-    std::wstring about = Join(m.files, 3);
+    std::vector<std::wstring> files;
+    for (const auto& file : m.files) files.push_back(m.ours ? LastPart(file) : file);
+    std::wstring about = Join(files, 3);
     if (about.empty()) about = LastPart(m.folder);
     s.rows.push_back(Info(W(Say::Kind), W(kind), about));
     if (!m.version.empty()) s.rows.push_back(Info(W(Say::Version), m.version, m.name + L" " + m.version));
@@ -291,13 +383,12 @@ Screen Browser::ToolScreen()
     Row l;
     l.does = Row::Pick; l.label = W(Say::Loadout); l.help = std::wstring(W(Say::LoadoutHelp)) + L" " + words->restart; l.values = loadouts;
     l.current = int(std::find(loadouts.begin(), loadouts.end(), library.Current()) - loadouts.begin());
-    l.pick = [this, loadouts](int v) {
-        std::wstring why;
-        const bool ok = library.Use(loadouts[size_t(v)], &why);
-        Refresh();
-        return ok ? L"" : std::wstring(words->not_saved) + L" " + why;
-    };
+    l.pick = [this, loadouts](int v) { return UseLoadout(loadouts[size_t(v)]); };
     s.rows.push_back(l);
+    Row w;
+    w.does = Row::Pick; w.label = W(Say::Own); w.help = W(Say::OwnHelp); w.values = {words->on, words->off}; w.current = library.Own(library.Current()) ? 0 : 1;
+    w.pick = [this](int v) { return OwnSettings(!v); };
+    s.rows.push_back(w);
     Row n;
     n.does = Row::Type; n.label = W(Say::NewLoadout); n.help = std::wstring(W(Say::NewLoadoutHelp)) + L" " + W(Say::TypeKeys); n.values = {L"…"};
     for (int i = int(loadouts.size()) + 1;; ++i) {
@@ -306,9 +397,8 @@ Screen Browser::ToolScreen()
     }
     n.type = [this](const std::wstring& name) {
         std::wstring why;
-        const bool ok = library.Create(name, true, &why) && library.Use(name, &why);
-        Refresh();
-        return ok ? L"" : std::wstring(words->not_saved) + L" " + why;
+        if (!library.Create(name, true, &why)) return std::wstring(words->not_saved) + L" " + why;
+        return UseLoadout(name);
     };
     s.rows.push_back(n);
     std::vector<std::wstring> removable{W(Say::Cancel)};
@@ -322,6 +412,27 @@ Screen Browser::ToolScreen()
     Row o;
     o.does = Row::Open; o.label = W(Say::Order); o.help = W(Say::OrderHelp); o.values = {L"›"}; o.submenu = kOrder;
     if (std::any_of(items.begin(), items.end(), [](const Item& i) { return i.mod.kind == Mod::Archive; })) s.rows.push_back(o);
+    if (library.Safe() || library.CanRestore()) {
+        Row g;
+        g.does = Row::Pick; g.label = W(Say::Restore); g.help = std::wstring(W(Say::RestoreHelp)) + L" " + words->restart; g.values = {W(Say::Cancel), W(Say::RestoreNow)};
+        g.pick = [this](int v) {
+            std::wstring why, error;
+            if (!v) return std::wstring();
+            const std::wstring from = library.Own(library.Current()) ? library.Current() : L"";
+            if (!from.empty()) error = Snapshot(from);
+            if (error.empty() && !library.Restore(&why)) error = std::wstring(words->not_saved) + L" " + why;
+            if (error.empty() && !from.empty()) error = Bring(L"");
+            Refresh();
+            return error;
+        };
+        s.rows.push_back(g);
+    }
+    if (choose_folder || !library.Folders().empty()) {
+        Row d;
+        d.does = Row::Open; d.label = W(Say::Folders); d.help = W(Say::FoldersHelp); d.submenu = kFolders;
+        d.values = {(library.Folders().empty() ? L"" : std::to_wstring(library.Folders().size()) + L"  ") + std::wstring(L"›")};
+        s.rows.push_back(d);
+    }
     Row b;
     b.does = Row::Pick; b.label = W(Say::Report); b.help = W(Say::ReportHelp); b.values = {W(Say::Cancel), W(Say::ReportMake)};
     b.pick = [this](int v) { return v ? Report() : std::wstring(); };
@@ -335,8 +446,127 @@ Screen Browser::ToolScreen()
         k.reset = [this] { set_quick_key(8); return std::wstring(); };
         s.rows.push_back(k);
     }
+    if (updates) {
+        Row u;
+        u.does = Row::Pick; u.label = W(Say::Updates); u.help = W(Say::UpdatesHelp); u.values = {words->on, words->off}; u.current = updates() ? 0 : 1;
+        u.pick = [this](int v) { set_updates(!v); return std::wstring(); };
+        u.reset = [this] { set_updates(0); return std::wstring(); };
+        s.rows.push_back(u);
+    }
+    if (const std::wstring v = newer ? newer() : L""; !v.empty()) s.rows.push_back(Info(W(Say::NewVersion), v, W(Say::NewVersionHelp)));
     if (library.Safe()) s.rows.push_back(Info(W(Say::SafeMode), words->on, W(Say::SafeModeHelp)));
     s.rows.push_back(Info(W(Say::Version), Wide(RELINK_VERSION), L"reLink for Remake " + Wide(RELINK_VERSION) + L". Skyler Wallace, CaitGPT"));
+    return s;
+}
+// ---- Settings that belong to one loadout ----
+// The mods' files always hold the settings in use. What another loadout has is kept beside it, and put into those files when it is used.
+std::wstring Browser::Snapshot(const std::wstring& loadout)
+{
+    const std::wstring path = library.SettingsFile(loadout);
+    std::wstring text;
+    for (Page& p : pages) if (p.error.empty() && !p.id.empty() && !p.settings.empty()) {
+        LoadValues(p);
+        if (!p.error.empty()) continue;
+        text += (text.empty() ? L"\n  " : L",\n  ") + Quote(p.id) + L": {";
+        for (size_t n = 0; n < p.settings.size(); ++n) text += (n ? L", " : L" ") + Quote(p.settings[n].id) + L": " + Quote(p.settings[n].values[size_t(p.settings[n].current)]);
+        text += L" }";
+    }
+    return MakeFolders(path.substr(0, path.find_last_of(L'\\'))) && WriteFile(path, Utf8(L"{" + text + L"\n}\n")) ? L"" : std::wstring(words->not_saved) + L" " + LastPart(path);
+}
+std::wstring Browser::Bring(const std::wstring& loadout)
+{
+    std::string bytes;
+    const std::wstring path = library.SettingsFile(loadout);
+    if (!ReadFile(path, &bytes, 1 << 20)) return L"";          // a new one starts with the settings as they are
+    std::wstring error;
+    try {
+        const Json root = ParseJson(bytes);
+        for (size_t p = 0; p < pages.size(); ++p) {
+            const Json* kept = pages[p].error.empty() && !pages[p].id.empty() ? root.Get(pages[p].id.c_str()) : nullptr;
+            if (!kept) continue;
+            std::vector<std::pair<size_t, int>> changes;
+            for (size_t n = 0; n < pages[p].settings.size(); ++n) {
+                Setting& s = pages[p].settings[n];
+                const Json* v = kept->Get(s.id.c_str());
+                if (!v || v->type != Json::String) continue;
+                auto at = std::find(s.values.begin(), s.values.end(), v->text);
+                if (at == s.values.end()) {                   // what the player typed, or had written there; not one that an update of the mod took away
+                    if (s.kind == Setting::Toggle || s.gauge || (s.kind == Setting::Text && !s.typed)) continue;
+                    at = s.values.insert(s.values.end(), v->text);
+                }
+                changes.emplace_back(n, int(at - s.values.begin()));
+            }
+            if (const auto e = Change(p, changes); !e.empty()) error = e;
+        }
+    } catch (const std::exception& e) { error = LastPart(path) + L": " + Wide(e.what()); }
+    return error;
+}
+std::wstring Browser::UseLoadout(const std::wstring& name)
+{
+    const std::wstring was = library.Current();
+    if (name == was) return L"";
+    const bool from = library.Own(was), to = library.Own(name);
+    std::wstring why, error;
+    if (from || to) error = Snapshot(from ? was : L"");
+    if (error.empty() && !library.Use(name, &why)) error = std::wstring(words->not_saved) + L" " + why;
+    else if (error.empty() && (from || to)) error = Bring(to ? name : L"");
+    Refresh();
+    return error;
+}
+std::wstring Browser::OwnSettings(bool on)
+{
+    const std::wstring name = library.Current();
+    if (library.Own(name) == on) return L"";
+    std::wstring why, error = Snapshot(on ? L"" : name);
+    if (error.empty() && !library.SetOwn(on, &why)) error = std::wstring(words->not_saved) + L" " + why;
+    else if (error.empty()) error = Bring(on ? name : L"");
+    Refresh();
+    return error;
+}
+const Setting* Browser::Value(const std::wstring& mod, const std::wstring& setting)
+{
+    if (pages.empty()) Refresh();
+    for (const Page& p : pages) if (p.error.empty() && !_wcsicmp(p.id.c_str(), mod.c_str())) for (const Setting& s : p.settings) if (s.id == setting) return &s;
+    return nullptr;
+}
+
+// ---- Mod folders outside the game ----
+std::wstring Browser::AddFolder(const std::wstring& path)
+{
+    std::wstring why = FolderProblem(path, library.Where());
+    auto all = library.Folders();
+    for (const Folder& f : all) if (!_wcsicmp(f.path.c_str(), path.c_str())) return L"";
+    if (why.empty() && all.size() >= 16) why = L"16 folders at most.";
+    all.push_back({path, true});
+    if (!why.empty() || !library.SetFolders(all, &why)) return std::wstring(words->not_saved) + L" " + why;
+    Refresh();
+    return L"";
+}
+Screen Browser::FolderScreen()
+{
+    Screen s;
+    s.title = W(Say::Folders); s.help = W(Say::FoldersHelp);
+    const auto all = library.Folders();
+    for (size_t i = 0; i < all.size(); ++i) {
+        Row r;
+        r.does = Row::Pick; r.label = LastPart(all[i].path); r.values = {words->on, words->off, W(Say::Remove)}; r.current = all[i].on ? 0 : 1;
+        r.help = all[i].path + L"  " + W(Say::FolderHelp) + L" " + words->restart;
+        r.pick = [this, all, i](int v) {
+            auto next = all;
+            if (v == 2) next.erase(next.begin() + ptrdiff_t(i)); else next[i].on = !v;
+            std::wstring why;
+            const bool ok = library.SetFolders(next, &why);
+            Refresh();
+            return ok ? L"" : std::wstring(words->not_saved) + L" " + why;
+        };
+        s.rows.push_back(r);
+    }
+    if (choose_folder) {
+        Row a;
+        a.does = Row::Press; a.label = W(Say::FolderAdd); a.help = W(Say::FolderAddHelp); a.values = {L"…"};
+        a.press = [this] { choose_folder(); return std::wstring(); };
+        s.rows.push_back(a);
+    }
     return s;
 }
 Screen Browser::OrderScreen()
@@ -377,6 +607,7 @@ Screen Browser::RestartScreen()
     std::vector<std::wstring> names;
     for (const Item& i : items) if (Waits(i)) names.push_back(i.mod.name);
     if (library.OrderPending()) names.push_back(W(Say::Order));
+    if (library.FoldersPending()) names.push_back(W(Say::Folders));
     if (library.Current() != library.Running()) names.push_back(std::wstring(W(Say::Loadout)) + L": " + library.Current());
     for (const auto& n : names) s.rows.push_back(Info(n, W(Say::Waiting), words->restart));
     return s;
@@ -384,7 +615,7 @@ Screen Browser::RestartScreen()
 Screen Browser::Show(const std::wstring& entry, const std::wstring& submenu)
 {
     if (entry == kSearch) return SearchScreen();
-    if (entry == kTools) return submenu == kOrder ? OrderScreen() : ToolScreen();
+    if (entry == kTools) return submenu == kOrder ? OrderScreen() : submenu == kFolders ? FolderScreen() : ToolScreen();
     if (entry == kRestart) return RestartScreen();
     if (Item* i = Find(entry)) return ModScreen(*i, submenu);
     return {};
@@ -399,7 +630,8 @@ std::wstring Browser::Report() const
     for (const Item& i : items) {
         const Mod& m = i.mod;
         t += L"  " + m.name + (m.version.empty() ? L"" : L" " + m.version) + L" (" + kinds[m.kind] + L"): " + (m.running ? L"on" : L"off") + (m.Pending() ? (m.on ? L", on after a restart" : L", off after a restart") : L"") +
-             (library.Failed(m.key) ? L", NOT USABLE" : L"") + (m.overlaps.empty() ? L"" : L", same files as " + Join(m.overlaps, 5)) + L"\r\n";
+             (library.Failed(m.key) ? L", NOT USABLE" : L"") + (m.ours ? L", started by reLink" : L"") + (m.variant.empty() ? L"" : L", variant " + m.variant) +
+             (m.lacks.empty() ? L"" : L", needs " + Join(m.lacks, 5)) + (m.clashes.empty() ? L"" : L", conflicts with " + Join(m.clashes, 5)) + (m.overlaps.empty() ? L"" : L", same files as " + Join(m.overlaps, 5)) + L"\r\n";
         if (i.page >= 0 && !pages[size_t(i.page)].error.empty()) t += L"    " + pages[size_t(i.page)].error + L"\r\n";
     }
     t += L"\r\nLoad order of the archives, the last one wins:\r\n";

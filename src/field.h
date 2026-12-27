@@ -5,6 +5,7 @@
 
 namespace relink {
 bool FindField(std::string* missing);
+extern void (*first_frame)();                  // called once, on the game's thread, when it runs
 bool StartField(uint32_t game_thread, uintptr_t select_row);   // once the menu is hooked
 void SetQuickKey(int number);                  // 0 none, 1 to 12 for F1 to F12. Kept in a file
 int QuickKey();

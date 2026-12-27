@@ -276,6 +276,71 @@ std::wstring Submenu(const std::wstring& path)
     if (parts > 6) throw std::runtime_error("page has more than six parts");
     return path;
 }
+std::wstring Picture(const Json& v, const std::wstring& folder)    // a PNG beside the manifest
+{
+    const std::wstring& name = v.text;
+    if (v.type != Json::String || name.size() < 5 || name.size() > 100 || name[0] == L'.' || name.find_first_of(L"\\/:*?\"<>|") != name.npos || _wcsicmp(name.c_str() + name.size() - 4, L".png"))
+        throw std::runtime_error("a picture must be the name of a PNG file in the mod's own folder");
+    return folder + L"\\" + name;
+}
+std::vector<std::wstring> Ids(const Json& item, const wchar_t* key)
+{
+    std::vector<std::wstring> out;
+    const Json* all = item.Get(key);
+    if (!all) return out;
+    if (all->type != Json::Array || all->items.size() > 32) throw std::runtime_error(Utf8(key) + " must be a list of 32 texts at most");
+    for (const Json& i : all->items) { if (i.type != Json::String || i.text.empty()) throw std::runtime_error(Utf8(key) + " must be a list of texts"); out.push_back(i.text); }
+    return out;
+}
+Management ReadManagement(const Json& item)
+{
+    Management m;
+    if (item.type != Json::Object) throw std::runtime_error("management must be an object");
+    const std::wstring type = item.Str(L"type");
+    m.type = type == L"archive" ? Management::Archive : type == L"native" ? Management::Native : Management::None;
+    m.needs = Ids(item, L"requires");
+    m.conflicts = Ids(item, L"conflicts");
+    if (const Json* v = item.Get(L"versions")) {
+        for (const auto& [id, version] : v->members) {
+            if (version.type != Json::String || std::find(m.needs.begin(), m.needs.end(), id) == m.needs.end()) throw std::runtime_error("versions must name mods that are in requires, each with a text");
+            m.versions[id] = version.text;
+        }
+    }
+    if (const Json* o = item.Get(L"order")) {
+        if (o->type != Json::Number || o->number < 0 || o->number > 9 || o->number != std::floor(o->number)) throw std::runtime_error("order must be a whole number from 0 to 9");
+        m.order = int(o->number);
+    }
+    const auto name = [](const std::wstring& s, const wchar_t* also) {
+        return !s.empty() && std::all_of(s.begin(), s.end(), [&](wchar_t c) { return (c >= L'a' && c <= L'z') || (c >= L'0' && c <= L'9') || c == L'_' || c == L'-' || wcschr(also, c); });
+    };
+    if (m.type == Management::Archive) {
+        m.variants = Ids(item, L"variants");
+        if (item.Get(L"variants") && (m.variants.size() < 2 || m.variants.size() > 6)) throw std::runtime_error("variants must be 2 to 6 names");
+        for (size_t i = 0; i < m.variants.size(); ++i)
+            if (m.variants[i].size() > 24 || !name(m.variants[i], L"") || std::find(m.variants.begin(), m.variants.begin() + ptrdiff_t(i), m.variants[i]) != m.variants.begin() + ptrdiff_t(i))
+                throw std::runtime_error("each of variants needs a name of its own: a-z, 0-9, _ or -, 24 characters at most");
+    }
+    if (m.type == Management::Native) {
+        const Json* hot = item.Get(L"hot");
+        m.hot = hot && hot->truth;
+        m.plain = item.Str(L"adapter") == L"loadLibrary";
+        m.early = m.plain || item.Str(L"phase").starts_with(L"pre");
+        if (m.hot && m.early) throw std::runtime_error("hot needs a plugin that starts with the game running");
+        m.binary = item.Str(L"binary", m.binary);
+        std::wstring low = m.binary;
+        std::transform(low.begin(), low.end(), low.begin(), towlower);
+        if (low.size() < 5 || low.size() > 68 || !low.ends_with(L".dll") || !name(low.substr(0, low.size() - 4), L"")) throw std::runtime_error("binary must be the name of a DLL in the mod's own folder");
+    }
+    return m;
+}
+void ReadHead(const Json& data, Page& page)
+{
+    page.name = Cut(data.Str(L"name", page.name), 28);
+    page.description = Cut(data.Str(L"description"), 128);
+    page.author = Cut(data.Str(L"author"), 40);
+    page.version = Cut(data.Str(L"version"), 24);
+    page.icon = Cut(data.Str(L"icon"), 64);
+}
 Setting ReadSetting(const Json& item, const Json* config, const std::wstring& folder, const std::wstring& mod)
 {
     if (item.type != Json::Object) throw std::runtime_error("must be an object");
@@ -290,6 +355,7 @@ Setting ReadSetting(const Json& item, const Json* config, const std::wstring& fo
     s.group = Cut(item.Str(L"group"), 32);
     s.page = Submenu(item.Str(L"page"));
     const std::wstring control = item.Str(L"control");
+    if (const Json* preview = item.Get(L"preview")) s.preview = Picture(*preview, folder);
 
     // where it is kept: the page's config, or a binding of its own
     std::wstring file, key, section;
@@ -303,7 +369,7 @@ Setting ReadSetting(const Json& item, const Json* config, const std::wstring& fo
         file = config->Str(L"file"); section = item.Str(L"section", config->Str(L"section")); key = item.Str(L"key", s.id);
     }
     if (file.empty() && !config && !item.Get(L"binding")) {
-        if (mod.find_first_of(L"\\/:*?\"<>|") != mod.npos || mod.find(L"..") != mod.npos || mod.size() > 100) throw std::runtime_error("the mod's id can't be used as a folder name");
+        if (const std::string bad = Problem(mod); !bad.empty()) throw std::runtime_error(bad);
         s.json = true;
         s.file = data_folder + L"\\Settings\\mod-" + mod + L"\\values.json";
     } else {
@@ -325,6 +391,7 @@ Setting ReadSetting(const Json& item, const Json* config, const std::wstring& fo
         s.kind = Setting::Toggle;
         s.values = {L"false", L"true"};
         s.initial = initial->truth;
+        if (control == L"checkbox" || control == L"switch") s.control = Setting::Check;
     } else if (initial->type == Json::Number) {
         if (choices) throw std::runtime_error("a number has min and max, not choices");
         s.kind = Setting::Number;
@@ -352,6 +419,8 @@ Setting ReadSetting(const Json& item, const Json* config, const std::wstring& fo
             const auto at = std::find(s.values.begin(), s.values.end(), initial->text);
             if (at == s.values.end()) throw std::runtime_error("the default must be one of the choices");
             s.initial = int(at - s.values.begin());
+            if (control == L"radio" && s.values.size() <= 6) s.control = Setting::Radio;
+            if (control == L"search") s.control = Setting::Search;
         } else if (control == L"text") {
             s.kind = Setting::Text;
             s.typed = true;
@@ -364,6 +433,19 @@ Setting ReadSetting(const Json& item, const Json* config, const std::wstring& fo
 }
 }  // namespace
 
+std::string Problem(const std::wstring& mod)
+{
+    return mod.empty() || mod.find_first_of(L"\\/:*?\"<>|") != mod.npos || mod.find(L"..") != mod.npos || mod.size() > 100 ? "the mod's id can't be used as a folder name" : "";
+}
+bool ReadCard(const std::string& utf8, Page* page)
+{
+    try {
+        const Json data = ParseJson(utf8);
+        if (data.type != Json::Object) return false;
+        ReadHead(data, *page);
+        return true;
+    } catch (const std::exception&) { return false; }
+}
 Page ReadManifest(const std::string& utf8, const std::wstring& folder)
 {
     Page page;
@@ -374,10 +456,10 @@ Page ReadManifest(const std::string& utf8, const std::wstring& folder)
         if (data.type != Json::Object) throw std::runtime_error("the file must be one { object }");
         page.id = data.Str(L"id");
         if (page.id.empty()) throw std::runtime_error("the mod needs an id");
-        page.name = Cut(data.Str(L"name", LabelFrom(page.id)), 28);
-        page.description = Cut(data.Str(L"description"), 128);
-        page.author = Cut(data.Str(L"author"), 40);
-        page.version = Cut(data.Str(L"version"), 20);
+        page.name = LabelFrom(page.id);
+        ReadHead(data, page);
+        if (const Json* banner = data.Get(L"banner"); banner && banner->truth) page.banner = folder + L"\\banner.png";
+        if (const Json* management = data.Get(L"management")) page.management = ReadManagement(*management);
         const Json* settings = data.Get(L"settings");
         const Json* config = data.Get(L"config");
         if (config && config->type != Json::Object) throw std::runtime_error("config must be an object");

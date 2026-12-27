@@ -51,12 +51,26 @@ struct Setting {
     bool live = false;                                        // the mod takes changes while the game runs
     bool gauge = false;                                       // whole numbers with up to ten steps: the game's slider
     int low = 0, high = 0;                                    // gauge
+    enum Control { Usual, Check, Radio, Search } control = Usual;   // Check: confirm switches it. Radio: every choice has a row. Search: a page with the choices
+    std::wstring preview;                                     // a picture's full path, shown while the player is on this row
+};
+struct Management {                                           // how reLink is to load the package itself
+    enum Type { None, Archive, Native } type = None;          // None: another loader does
+    int order = 5;                                            // 0 to 9
+    bool hot = false, early = false, plain = false;           // Native: can be switched in the game; starts before the game; is only loaded, without RF_Start
+    std::wstring binary = L"reFrameworkPlugin.dll";
+    std::vector<std::wstring> variants, needs, conflicts;     // Archive: folders in Packages; the others: ids of mods
+    std::map<std::wstring, std::wstring> versions;            // id -> the version needed
 };
 struct Page {
     std::wstring id, name, description, author, version, folder;
+    std::wstring icon, banner;                                // one of our symbols' names; a picture's full path
+    Management management;
     std::vector<Setting> settings;
     std::wstring error;                                       // set: the page can't be used, and this says why
 };
+std::string Problem(const std::wstring& id);                  // of a mod's id as a folder's name; empty when it is fine
+bool ReadCard(const std::string& utf8, Page* page);           // X_P.reFramework.json beside X_P.pak: only what the list shows
 Page ReadManifest(const std::string& utf8, const std::wstring& folder);   // never throws; see Page::error
 void LoadValues(Page& page);                                  // reads the INI files; a problem goes to page.error
 bool Save(Page& page, size_t setting, int value, std::wstring* why);      // the file first, then current

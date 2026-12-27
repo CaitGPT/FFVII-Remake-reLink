@@ -365,6 +365,8 @@ void OnTick(Menu m, void* geometry, float seconds)
         if (State(m) != 2) StopTyping(m, false);
         else if (OptionRow(m) != typing.row) { OptionRow(m) = typing.row; RefreshOptions(m); }   // W, S, the arrow keys and the mouse still move the cursor
     }
+    if (m == current && browser->chosen_folder && State(m) != 4)
+        if (const std::wstring path = browser->chosen_folder(); !path.empty()) Did(path, browser->AddFolder(path));
     Settle(m);
     if (m != current || pending == Nothing || State(m) != 1) return;
     const auto what = pending;

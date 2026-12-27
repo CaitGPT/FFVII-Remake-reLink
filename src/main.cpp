@@ -2,6 +2,8 @@
 #include "menu.h"
 #include "mount.h"
 #include "field.h"
+#include "outside.h"
+#include "plugins.h"
 #include "../third_party/modbase/src/internal.h"
 #include "../third_party/modbase/include/rebirth_starter.h"
 #include <atomic>
@@ -118,10 +120,15 @@ void WaitForTheOther()
     if (reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", store, nullptr, nullptr, SW_SHOWNORMAL)) > 32) ExitProcess(0);
 }
 
-void Run(std::wstring game, relink::Library* library, std::vector<std::wstring> places)
+relink::Browser* the_browser;
+relink::Library* the_library;
+std::wstring game_folder;
+void Run()
 {
     const ULONGLONG t0 = GetTickCount64();
-    static relink::Browser browser(*library, places);
+    relink::Browser& browser = *the_browser;
+    const std::wstring& game = game_folder;
+    const relink::Places where = the_library->Where();
     browser.restart = Restart;
     browser.game = game.substr(0, game.find(L"\\End\\"));
     browser.game = browser.game.substr(browser.game.find_last_of(L'\\') + 1);
@@ -142,13 +149,17 @@ void Run(std::wstring game, relink::Library* library, std::vector<std::wstring> 
         return;
     }
     std::string field;
-    if (relink::FindField(&field) && relink::StartField(main_thread, sites.select)) { browser.quick_key = relink::QuickKey; browser.set_quick_key = relink::SetQuickKey; }
+    relink::first_frame = [] { relink::StartPlugins(*the_library, *the_browser, game_folder.c_str(), false); };
+    const bool quick = relink::FindField(&field);
+    if (relink::StartField(main_thread, sites.select) && quick) { browser.quick_key = relink::QuickKey; browser.set_quick_key = relink::SetQuickKey; }
     else rb::Log("no quick key in this version: %s", field.c_str());
     rb::Log("ready (%llu ms)", GetTickCount64() - t0);
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);
-    browser.Look();
+    relink::LookForUpdate();
+    browser.Look(where);
     Sleep(60000);
     Started();
+    the_library->Good();
 }
 }  // namespace
 
@@ -183,7 +194,12 @@ extern "C" __declspec(dllexport) void RebirthModStart(const RebirthStarterInfo* 
     rb::Log("loadout %s%s, archives %s (%llu ms)", relink::Utf8(library.Current()).c_str(), safe ? ", SAFE MODE" : "", watched ? "watched" : "NOT WATCHED: on/off and load order have no effect", GetTickCount64() - t0);
     if (safe) rb::Notice(L"The game did not start twice in a row, so reLink has left your archives (.pak) out this time.\n\n"
                          L"Options > Mods: turn off the mod you added last, then restart the game.");
-    std::thread(Run, game, &library, std::vector<std::wstring>{where.mods, where.ue4ss[0], where.ue4ss[1]}).detach();
+    static relink::Browser browser(library, std::vector<std::wstring>{where.mods, where.ue4ss[0], where.ue4ss[1]});
+    the_browser = &browser; the_library = &library; game_folder = game;
+    browser.choose_folder = relink::ChooseFolder; browser.chosen_folder = relink::ChosenFolder;
+    browser.updates = relink::Updates; browser.set_updates = relink::SetUpdates; browser.newer = relink::NewVersion;
+    relink::StartPlugins(library, browser, game_folder.c_str(), true);
+    std::thread(Run).detach();
 }
 BOOL WINAPI DllMain(HINSTANCE, DWORD reason, LPVOID)
 {

@@ -95,6 +95,7 @@ bool Select(void* page, bool last)
 }
 
 uint32_t game_thread;
+bool usable;                                   // everything for the quick key was found
 std::atomic<int> quick_key{8};
 // The way there: the keys a player would press. M opens the menu. The last row is System, and its first row is Options; the
 // rows are chosen by us, as the game may remember another one.
@@ -206,7 +207,12 @@ BOOL WINAPI OnPeek(MSG* message, HWND window, UINT low, UINT high, UINT remove)
 {
     static bool inside;
     const BOOL got = peek(message, window, low, high, remove);
-    if (!got && !inside && GetCurrentThreadId() == game_thread) { inside = true; Frame(); inside = false; }
+    if (!got && !inside && GetCurrentThreadId() == game_thread) {
+        inside = true;
+        if (const auto first = std::exchange(first_frame, nullptr)) first();
+        if (usable) Frame();
+        inside = false;
+    }
     return got;
 }
 void** PeekSlot()
@@ -224,6 +230,7 @@ void** PeekSlot()
 }
 }  // namespace
 
+void (*first_frame)();
 bool FindField(std::string* missing)
 {
     const auto no = [&](const std::string& what) { *missing += (missing->empty() ? "" : ", ") + what; };
@@ -253,7 +260,7 @@ bool FindField(std::string* missing)
     }
     for (const Wanted& w : code) if (!w.code) no(w.name);
     if (!PeekSlot()) no("PeekMessageW");
-    return missing->empty();
+    return usable = missing->empty();
 }
 bool StartField(uint32_t thread, uintptr_t select_row)
 {

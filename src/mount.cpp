@@ -18,7 +18,15 @@ bool OnMount(void* self, const wchar_t* path, uint32_t order, const wchar_t* poi
 {
     const std::wstring relative = Relative(path);
     static bool said = false;
-    if (!said) { said = true; rb::Log("the game mounts its archives (%p)", self); }
+    if (!said) {
+        said = true;
+        rb::Log("the game mounts its archives (%p)", self);
+        for (const Extra& x : library->Extras()) {      // those outside of Paks. The order decides which archive wins, not who comes first
+            const bool ok = mount(self, x.path.c_str(), uint32_t(x.order), nullptr);
+            library->Mounted(x.key, ok);
+            rb::Log("archive of ours %s: %s, order %d", ok ? "on" : "NOT USABLE", Utf8(x.path.substr(x.path.find_last_of(L'/') + 1) + L" of " + x.key).c_str(), x.order);
+        }
+    }
     if (relative.empty() || GameArchive(relative)) return mount(self, path, order, point);
     if (library->Refused(relative)) { rb::Log("archive off: %s", Utf8(relative).c_str()); return false; }
     const int ours = library->Order(relative, int(order));

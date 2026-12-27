@@ -34,9 +34,127 @@ static std::string Pak(const std::vector<std::string>& files, uint32_t version =
 }
 static const Mod* Of(const std::vector<Mod>& all, const wchar_t* key) { for (const Mod& m : all) if (m.key == key) return &m; return nullptr; }
 
+static Row* Named(Screen& s, const wchar_t* label) { for (Row& r : s.rows) if (r.label == label) return &r; static Row none; return &none; }
+static bool Do(const std::function<std::wstring()>& f) { const std::wstring e = f ? f() : L"nothing to do"; if (!e.empty()) printf("     %s\n", Utf8(e).c_str()); return e.empty(); }
+static bool Pick(Row* r, int v) { return Do([&] { return r->pick ? r->pick(v) : std::wstring(L"no such row"); }); }
+
+// Packages, the player's own folders, requirements, variants, settings of a loadout, the last setup that worked
+static void More()
+{
+    const std::wstring base = dir;
+    dir += L"\\more";
+    const std::string pak = Pak({"End/Content/X.uasset"});
+    Put(L"\\Paks\\~mods\\Hair_P.pak", pak);
+    Put(L"\\Paks\\~mods\\Hair_P.reFramework.json", R"({"name":"Better Hair","author":"Somebody","version":"2","icon":"hair"})");
+    Put(L"\\Mods\\Palette\\reFramework.json", R"({"id":"me.palette","name":"Palette","banner":true,"management":{"type":"archive","variants":["dawn","dusk"],"order":4}})");
+    Put(L"\\Mods\\Palette\\Packages\\dawn\\Palette_P.pak", pak); Put(L"\\Mods\\Palette\\Packages\\dusk\\Palette_P.pak", pak);
+    Put(L"\\Mods\\Base\\reFramework.json", R"({"id":"me.base","name":"Base","version":"1.0","management":{"type":"native","hot":true,"order":7}})");
+    Put(L"\\Mods\\Base\\reFrameworkPlugin.dll", "x");
+    Put(L"\\Mods\\Client\\reFramework.json", R"({"id":"me.client","name":"Client","management":{"type":"native","hot":true,"order":1,"requires":["ME.base"],"versions":{"ME.base":"1.0"}}})");
+    Put(L"\\Mods\\Client\\reFrameworkPlugin.dll", "x");
+    Put(L"\\Mods\\Rival\\reFramework.json", R"({"id":"me.rival","name":"Rival","management":{"type":"archive","conflicts":["me.base"]}})");
+    Put(L"\\Mods\\Rival\\Packages\\r.pak", pak);
+    Put(L"\\Mods\\Set\\Set.mod.dll", "x");
+    Put(L"\\Mods\\Set\\reFramework.json", R"({"id":"me.set","name":"Set","config":{"file":"set.ini","section":"S"},"settings":[
+        {"id":"Check","default":true,"control":"checkbox","apply":"live"},{"id":"Way","default":"b","choices":["a","b","c"],"control":"radio"},{"id":"Key","default":"F1","choices":["F1","F2","G"],"control":"search","preview":"key.png"},{"id":"Name","default":"x","control":"text"}]})");
+    Put(L"\\Mods\\Set\\set.ini", "[S]\nWay=c\n");
+    Put(L"-out side\\Mods\\Loose_P.pak", pak); Put(L"-out side\\Mods\\Hair_P.pak", pak); Put(L"-out side\\Mods\\Pair\\a.pak", pak); Put(L"-out side\\Mods\\Pair\\sub\\b.pak", pak);
+    Put(L"-out side\\Mods\\Far\\Far.mod.dll", "x"); Put(L"-out side\\Mods\\Set\\Set.mod.dll", "x");
+    const Places where{dir + L"\\Paks", dir + L"\\Mods", {}, dir + L"\\data"};
+    std::wstring why;
+
+    Library a;
+    a.Start(where, false);
+    auto all = a.List();
+    for (const Mod& m : all) printf("     %s = %s, order %d%s%s%s\n", Utf8(m.key).c_str(), Utf8(m.name).c_str(), m.order, m.ours ? ", ours" : "", m.running ? ", running" : "", m.Blocked() ? ", blocked" : "");
+    Check("a card beside an archive", Of(all, L"pak:~mods/hair_p") && Of(all, L"pak:~mods/hair_p")->name == L"Better Hair" && Of(all, L"pak:~mods/hair_p")->icon == L"hair");
+    Check("a package with variants", Of(all, L"mod:palette") && Of(all, L"mod:palette")->variant == L"dawn" && Of(all, L"mod:palette")->files.size() == 1 && Of(all, L"mod:palette")->running);
+    Check("mods that don't go together", Of(all, L"mod:rival")->clashes.size() == 1 && Of(all, L"mod:base")->clashes.size() == 1 && Of(all, L"mod:client")->lacks == std::vector<std::wstring>{L"Base 1.0"});
+    Check("only the good ones are mounted", a.Extras().size() == 1 && a.Extras()[0].key == L"mod:palette" && a.Extras()[0].order == 14 && a.Extras()[0].path.find(L"/Packages/dawn/Palette_P.pak") != std::wstring::npos && a.Launches().empty());
+    Check("nothing waits for a blocked one", !Of(all, L"mod:rival")->Pending());
+    Check("the rival off", a.Switch(*Of(all, L"mod:rival"), false, &why) && !Of(a.List(), L"mod:client")->Blocked() && Of(a.List(), L"mod:client")->Pending());
+    Check("the other variant", a.SetVariant(*Of(all, L"mod:palette"), L"dusk", &why) && Of(a.List(), L"mod:palette")->Pending() && Of(a.List(), L"mod:palette")->variant == L"dusk");
+    Check("no such folder", !FolderProblem(dir + L"\\nowhere", where).empty() && !FolderProblem(dir + L"\\Mods", where).empty() && !FolderProblem(L"C:\\", where).empty());
+    Library b;
+    b.Start(where, false);
+    Check("both start, what is needed first", b.Launches().size() == 2 && b.Launches()[0].key == L"mod:base" && b.Launches()[1].key == L"mod:client" && !b.Launches()[0].early);
+    Check("dusk is mounted", b.Extras().size() == 1 && b.Extras()[0].path.find(L"dusk") != std::wstring::npos && !Of(b.List(), L"mod:palette")->Pending());
+    b.Ran(L"mod:base", true); b.Ran(L"mod:client", true);
+
+    Browser menu(b, {where.mods});
+    menu.open_reports = false;
+    std::vector<std::wstring> told;
+    menu.changed = [&](const Page& p, const Setting& s) { told.push_back(p.id + L"." + s.id + L"=" + s.values[size_t(s.current)]); };
+    menu.run = [&](const std::wstring& key, bool on) { told.push_back(key + (on ? L" on" : L" off")); b.Ran(key, on); return true; };
+    menu.choose_folder = [] {};
+    menu.Look(where); menu.Refresh();
+    Screen set = menu.Show(L"mod:set", L"");
+    for (const Row& r : set.rows) printf("     %s: %s\n", Utf8(r.label).c_str(), Utf8(r.values[size_t(r.does == Row::Pick ? r.current : 0)]).c_str());
+    Check("checkbox, radio, search", set.rows.size() >= 7 && set.rows[1].does == Row::Press && set.rows[2].label == L"Way" && set.rows[2].values[0] == L"○ a" && set.rows[4].values[0] == L"● c" && set.rows[5].does == Row::Open);
+    Check("switched at once, and the mod is told", Do(set.rows[1].press) && told.size() == 1 && told[0] == L"me.set.Check=false" && Get(L"\\Mods\\Set\\set.ini").find("Check=false") != std::string::npos);
+    Check("one of the radio rows", Do(set.rows[2].press) && menu.Show(L"mod:set", L"").rows[2].values[0] == L"● a" && menu.Show(L"mod:set", L"").rows[4].values[0] == L"○ c" && told.size() == 1);
+    Screen find = menu.Show(L"mod:set", set.rows[5].submenu);
+    Check("a page of choices", find.title == L"Key" && find.rows.size() == 4 && find.rows[1].picture.ends_with(L"\\Mods\\Set\\key.png"));
+    find.rows[0].type(L"f");
+    find = menu.Show(L"mod:set", set.rows[5].submenu);
+    Check("narrowed down and chosen", find.rows.size() == 3 && Do(find.rows[2].press) && Get(L"\\Mods\\Set\\set.ini").find("Key=F2") != std::string::npos);
+    told.clear();
+    Check("a plugin that can stops at once, with the one that needs it blocked", Do([&] { return menu.ToggleOn(L"mod:base"); }) && told == std::vector<std::wstring>{L"mod:client off", L"mod:base off"} && Of(b.List(), L"mod:client")->Blocked());
+    Screen client = menu.Show(L"mod:client", L"");
+    Check("the page says what it needs", Named(client, L"Needs")->values.size() == 1 && Named(client, L"Needs")->values[0] == L"Base 1.0");
+    Check("and on again", Do([&] { return menu.ToggleOn(L"mod:base"); }) && told.size() == 4 && told[2] == L"mod:base on" && told[3] == L"mod:client on" && !Of(b.List(), L"mod:client")->Blocked());
+
+    // Settings of a loadout
+    Screen tools = menu.Show(L"*tools", L"");
+    Check("another loadout shares them", Do([&] { return Named(tools, L"New Loadout")->type(L"Two"); }) && b.Current() == L"Two");
+    tools = menu.Show(L"*tools", L"");
+    Check("its own from now on", Pick(Named(tools, L"Separate Settings"), 0) && b.Own(L"Two") && !b.Own(L"Default"));
+    set = menu.Show(L"mod:set", L"");
+    Named(set, L"Name")->type(L"Cloud"); set.rows[3].press(); set.rows[1].press();
+    const std::string two = Get(L"\\Mods\\Set\\set.ini");
+    tools = menu.Show(L"*tools", L"");
+    Check("back to the shared ones", Pick(Named(tools, L"Loadout"), 0) && b.Current() == L"Default" && Get(L"\\Mods\\Set\\set.ini").find("Way=a") != std::string::npos && Get(L"\\Mods\\Set\\set.ini").find("Name=x") != std::string::npos && Get(L"\\Mods\\Set\\set.ini").find("Check=false") != std::string::npos);
+    tools = menu.Show(L"*tools", L"");
+    Check("and to its own", Pick(Named(tools, L"Loadout"), 1) && Get(L"\\Mods\\Set\\set.ini") == two && two.find("Name=Cloud") != std::string::npos);
+    tools = menu.Show(L"*tools", L"");
+    Check("shared again", Pick(Named(tools, L"Separate Settings"), 1) && !b.Own(L"Two") && Get(L"\\Mods\\Set\\set.ini").find("Name=x") != std::string::npos);
+    Check("no loadout by the name of a settings file", b.Loadouts().size() == 2);
+
+    // The last setup that worked
+    Check("none yet", !b.CanRestore());
+    b.Good();
+    menu.ToggleOn(L"pak:~mods/hair_p"); menu.ToggleOn(L"mod:set");
+    Check("another setup now", b.CanRestore() && Is(L"\\Mods\\Set\\Set.mod.dll.off"));
+    tools = menu.Show(L"*tools", L"");
+    Check("restored as a new loadout", Pick(Named(tools, L"Last Working Setup"), 1) && b.Current() == L"Restored 1" && !b.CanRestore() && Is(L"\\Mods\\Set\\Set.mod.dll") && Of(b.List(), L"pak:~mods/hair_p")->on && !Of(b.List(), L"mod:rival")->on && Of(b.List(), L"mod:palette")->variant == L"dusk");
+
+    // The player's own folders
+    Check("not in the game", !menu.AddFolder(dir + L"\\Mods").empty());
+    Check("a folder", Do([&] { return menu.AddFolder(dir + L"-out side"); }) && b.FoldersPending() && menu.Pending());
+    Screen folders = menu.Show(L"*tools", L"folders");
+    Check("on its page", folders.rows.size() == 2 && folders.rows[0].label == L"more-out side");
+    Library c;
+    c.Start(where, false);
+    all = c.List();
+    for (const Mod& m : all) if (m.ours) printf("     %s = %s: %s\n", Utf8(m.key).c_str(), Utf8(m.name).c_str(), Utf8(m.files.empty() ? L"-" : m.files[0]).c_str());
+    Check("its archives, but none twice", c.Extras().size() == 4 && Of(all, L"pak:~mods/loose_p")->running && Of(all, L"pak:~mods/pair")->files.size() == 2 && !Of(all, L"pak:~mods/hair_p")->ours);
+    Check("its plugins", c.Launches().size() == 3 && Of(all, L"mod:far")->ours && !Of(all, L"mod:set")->ours);
+    Check("in the load order", c.ArchiveOrder().size() == 5 && c.ArchiveOrder().back() == L"mod:palette");
+    Check("off is off", c.Switch(*Of(all, L"mod:far"), false, &why) && Is(L"-out side\\Mods\\Far\\Far.mod.dll") && c.SetOrder({L"mod:palette", L"pak:~mods/loose_p"}, &why));
+    Library d;
+    d.Start(where, false);
+    Check("at the next start too", d.Launches().size() == 2 && std::any_of(d.Extras().begin(), d.Extras().end(), [](const Extra& x) { return x.key == L"pak:~mods/loose_p" && x.order == 4902; }));
+    Library safe;
+    safe.Start(where, true);
+    Check("safe mode leaves ours out", safe.Extras().empty() && safe.Launches().empty() && safe.Safe());
+    Check("folder off", d.SetFolders({{dir + L"-out side", false}}, &why) && !Of(d.List(), L"mod:far"));
+    dir = base;
+}
+
 int wmain()
 {
-    SetPriorityClass(GetCurrentProcess(), IDLE_PRIORITY_CLASS);
+    SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS);
+    setvbuf(stdout, nullptr, _IONBF, 0);
     wchar_t temp[MAX_PATH];
     GetTempPathW(MAX_PATH, temp);
     dir = std::wstring(temp) + L"relink-library-" + std::to_wstring(GetCurrentProcessId());
@@ -113,7 +231,7 @@ int wmain()
     l6.Start(where, false);
     Browser b(l6, {where.mods, where.ue4ss[0]});
     b.open_reports = false;
-    b.Look(); b.Refresh();
+    b.Look(l6.Where()); b.Refresh();
     auto rows = b.Entries();
     for (const Entry& e : rows) printf("     %s\n", Utf8(e.label).c_str());
     Check("the list", rows.size() == 11 && rows[1].label == L"reLink");
@@ -141,7 +259,7 @@ int wmain()
     order.rows[0].pick(4);
     Check("load order by hand", l6.ArchiveOrder()[4] == b.Show(L"*tools", L"order").rows[4].label.substr(0, 0) + own[0]);
     Screen tools = b.Show(L"*tools", L"");
-    Check("new loadout from the menu", tools.rows[1].type(tools.rows[1].draft).empty() && l6.Current() == L"Loadout 2" && !tools.rows[1].type(L"a/b").empty());
+    Check("new loadout from the menu", tools.rows[2].type(tools.rows[2].draft).empty() && l6.Current() == L"Loadout 2" && !tools.rows[2].type(L"a/b").empty());
     const auto report = std::find_if(tools.rows.begin(), tools.rows.end(), [](const Row& r) { return r.label == L"Bug Report"; });
     Check("the report", report != tools.rows.end() && report->pick(1).empty());
     for (const auto& f : std::filesystem::directory_iterator(dir + L"\\data\\Reports")) {
@@ -176,6 +294,7 @@ int wmain()
     b.Show(L"page:deep", L"X/Y").rows[0].pick(1); b.Show(L"page:deep", L"").rows[0].pick(1);
     b.Show(L"page:deep", L"X").reset_all();
     Check("reset stays in the submenu", b.Show(L"page:deep", L"X/Y").rows[0].current == 0 && b.Show(L"page:deep", L"").rows[0].current == 1);
+    More();
     for (const Words& w : kWords) for (size_t i = 0; i < size_t(Say::Count); ++i) if (!w.say[i] || !*w.say[i]) Check("every word is there", false);
     std::error_code ignored;
     std::filesystem::remove_all(dir, ignored);
