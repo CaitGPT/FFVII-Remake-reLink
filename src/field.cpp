@@ -198,13 +198,17 @@ bool FindField(std::string* missing)
 {
     FindNatives({&code}, missing);
     if (!PeekSlot()) *missing += (missing->empty() ? "" : ", ") + std::string("PeekMessageW");
-    return usable = missing->empty();
+    return missing->empty();
 }
-bool StartField(uint32_t thread, uintptr_t select_row)
+void StartField(uintptr_t select_row)
 {
-    select = select_row;
     std::string text;
     if (ReadFile(DataFolder() + L"\\quick-key.txt", &text, 16)) quick_key = std::clamp(atoi(text.c_str()), 0, 12);
+    select = select_row;
+    usable = true;
+}
+bool HookFrames(uint32_t thread)
+{
     game_thread = thread;
     void** slot = PeekSlot();
     DWORD old;

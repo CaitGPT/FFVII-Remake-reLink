@@ -103,7 +103,7 @@ private:
     std::vector<Launch> launches;
     std::vector<Folder> folders, folders_at_start;
     std::string good;                                           // what Good writes
-    Loadout FromGood() const;
+    Loadout FromGood(bool* differs = nullptr) const;
     Loadout Read(const std::wstring& name) const;
     bool Write(const std::wstring& name, const Loadout& l, std::wstring* why);
 };

@@ -189,7 +189,7 @@ bool GoodLoadoutName(const std::wstring& name)
 {
     if (name.empty() || name.size() > 24 || name.front() == L' ' || name.back() == L' ') return false;
     for (wchar_t c : name) if (!(c < 128 && (iswalnum(c) || c == L' ' || c == L'-' || c == L'_'))) return false;
-    static const std::set<std::wstring> devices = {L"con", L"prn", L"aux", L"nul"};
+    static const std::set<std::wstring> devices = {L"con", L"prn", L"aux", L"nul", L"_shared", L"_waiting"};   // and two files of ours
     const std::wstring low = Lower(name);
     return !devices.count(low) && !(low.size() == 4 && (!low.compare(0, 3, L"com") || !low.compare(0, 3, L"lpt")) && iswdigit(low[3]));
 }
@@ -352,7 +352,10 @@ std::vector<Mod> FindMods(const Places& places, const Loadout* loadout)
         for (const Mod& m : out) before.insert(m.key);
         for (const std::wstring& a : loose) {
             const size_t cut = a.find(L'/');
-            if (cut != a.npos && Manifest(root + L"\\" + a.substr(0, cut)).management.type == Management::Archive) continue;
+            if (cut != a.npos) {                              // a package, also one whose file can't be read: not all its variants at once
+                const std::wstring folder = root + L"\\" + a.substr(0, cut);
+                if (Manifest(folder).management.type == Management::Archive || (Exists(folder + L"\\reFramework.json") && Exists(folder + L"\\Packages"))) continue;
+            }
             const std::wstring key = ArchiveKey(L"~mods/" + a);
             if (before.count(key)) continue;
             auto at = std::find_if(out.begin(), out.end(), [&](const Mod& o) { return o.key == key; });
@@ -361,7 +364,7 @@ std::vector<Mod> FindMods(const Places& places, const Loadout* loadout)
                 m.key = key; m.switchable = m.ours = true; m.order = kGamesOrder; m.on = on(key);
                 m.name = cut == a.npos ? a.substr(0, a.size() - 4) : a.substr(0, cut);
                 if (cut == a.npos && Ends(m.name, L"_P")) m.name.resize(m.name.size() - 2);
-                m.folder = cut == a.npos ? root : root + L"\\" + a.substr(0, cut);
+                if (cut != a.npos) m.folder = root + L"\\" + a.substr(0, cut);   // a single file has none: other mods are beside it
                 at = out.insert(out.end(), m);
             }
             std::wstring path = root + L"/" + a;
@@ -519,10 +522,13 @@ void Library::Start(const Places& where, bool safe_mode)
         list += (list.empty() ? L"\n    " : L",\n    ") + Quote(m.key);
         if (!m.ours || safe) continue;
         if (m.kind == Mod::Plugin) starting.push_back(&m);
-        else for (const auto& f : m.files) {
+        else {
+            at_start.insert(m.key);
+            if (m.files.empty()) failed.insert(m.key);
+        }
+        if (m.kind == Mod::Archive) for (const auto& f : m.files) {
             const auto at = rank.find(m.key);
             extras.push_back({f, m.key, at == rank.end() ? m.order : kOurOrder + at->second - (Ends(f, L"_P.pak") ? 100 : 0)});
-            at_start.insert(m.key);
         }
     }
     good = Utf8(L"{\n  \"on\": [" + list + L"\n  ],\n  \"setup\": " + Text(then) + L"}\n");
@@ -560,7 +566,7 @@ void Library::Ran(const std::wstring& key, bool on, bool bad)
     if (bad) failed.insert(key); else failed.erase(key);
 }
 void Library::Good() const { if (!safe && !good.empty() && MakeFolders(places.data)) WriteFile(places.data + L"\\good.json", good); }
-Loadout Library::FromGood() const
+Loadout Library::FromGood(bool* differs) const
 {
     Loadout l;
     std::string bytes;
@@ -572,17 +578,22 @@ Loadout Library::FromGood() const
             l.order = Texts(*setup, L"order");
             if (const Json* v = setup->Get(L"variants")) for (const auto& [key, name] : v->members) l.variants[key] = name.text;
         }
-        for (const Mod& m : List()) if (m.switchable && std::find(on.begin(), on.end(), m.key) == on.end()) l.off.insert(m.key);
+        for (const Mod& m : List()) {
+            if (!m.switchable) continue;
+            const bool was = std::find(on.begin(), on.end(), m.key) != on.end();
+            if (!was && (m.on || now.off.count(m.key))) l.off.insert(m.key);   // not one that is off without us
+            if (differs && was != m.on) *differs = true;
+        }
+        if (differs && (l.order != now.order || l.variants != now.variants)) *differs = true;
     } catch (const std::exception&) { return now; }
     return l;
 }
 bool Library::CanRestore() const
 {
     if (!Exists(places.data + L"\\good.json")) return false;
-    const Loadout l = FromGood();
-    if (l.order != now.order || l.variants != now.variants) return true;
-    for (const Mod& m : List()) if (m.switchable && m.on == (l.off.count(m.key) != 0)) return true;
-    return false;
+    bool differs = false;
+    FromGood(&differs);
+    return differs;
 }
 bool Library::Restore(std::wstring* why)
 {
@@ -591,8 +602,12 @@ bool Library::Restore(std::wstring* why)
     for (int i = 1;; ++i) {
         const std::wstring name = L"Restored " + std::to_wstring(i);
         if (std::any_of(all.begin(), all.end(), [&](const auto& n) { return !_wcsicmp(n.c_str(), name.c_str()); })) continue;
-        if (current == L"Default" && !Exists(places.data + L"\\Profiles\\Default.json") && !Write(L"Default", now, why)) return false;
-        return Write(name, l, why) && Use(name, why);
+        // One that worked and was turned off outside of reLink comes back on; in the loadout we leave it stays off
+        const Loadout before = now;
+        for (const Mod& m : List()) if (m.switchable && !m.on && !l.off.count(m.key)) now.off.insert(m.key);
+        if (Write(current, now, why) && Write(name, l, why) && Use(name, why)) return true;
+        now = before;
+        return false;
     }
 }
 bool Library::Failed(const std::wstring& key) const { return failed.count(key) != 0; }
@@ -604,8 +619,9 @@ std::vector<Mod> Library::List() const
         m.favorite = favorites.count(m.key) != 0;
         if (m.ours) {
             m.running = at_start.count(m.key) != 0;
+            const auto& names = m.management.variants;
             const auto v = then.variants.find(m.key);
-            m.variant_waits = m.running && m.on && !m.variant.empty() && m.variant != (v == then.variants.end() ? m.management.variants[0] : v->second);
+            m.variant_waits = m.running && m.on && !m.variant.empty() && m.variant != (v == then.variants.end() || std::find(names.begin(), names.end(), v->second) == names.end() ? names[0] : v->second);
         } else if (m.kind == Mod::Archive) { m.on = !now.off.count(m.key); m.running = !safe && !then.off.count(m.key); }
         else m.running = at_start.count(m.key) != 0;
     }

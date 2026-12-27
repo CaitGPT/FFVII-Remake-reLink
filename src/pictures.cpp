@@ -198,11 +198,12 @@ void Draw()
 {
     for (auto& [name, t] : textures) {
         if (t.good || !t.file) continue;
-        std::lock_guard<std::mutex> hold(t.file->lock);
-        const auto& patches = t.file->patches;
-        if (!t.file->done || patches.empty()) continue;
+        const auto file = t.file;              // stays until the lock is let go
+        std::lock_guard<std::mutex> hold(file->lock);
+        const auto& patches = file->patches;
+        if (!file->done || patches.empty()) continue;
         if (!t.target) {
-            t.width = t.file->size.width; t.height = t.file->size.height;
+            t.width = file->size.width; t.height = file->size.height;
             t.target = reinterpret_cast<void*>(Args().Add(menu).Add(int32_t(t.width)).Add(int32_t(t.height)).Add(uint8_t(5)).Call(code[kCreate].code, nullptr));   // 5: RGBA16f, evenly mixed light
             void* slot = nullptr;
             if (!spare.empty()) { t.holder = spare.back(); spare.pop_back(); }

@@ -84,7 +84,13 @@ private:
     void ChoiceRows(Screen& screen, size_t page, size_t index);
     Row ChoiceRow(size_t page, size_t index, int value);
     std::wstring Snapshot(const std::wstring& loadout);       // the mods' settings as they are now, kept for that loadout
-    std::wstring Bring(const std::wstring& loadout);          // and back
+    std::wstring Bring(const std::wstring& loadout, const std::wstring& from);   // and back; until now the files held those of `from`
+    using Kept = std::map<std::wstring, std::map<std::wstring, std::wstring>>;   // mod -> setting -> value
+    bool ReadKept(const std::wstring& loadout, Kept* out, std::wstring* error) const;
+    bool WriteKept(const std::wstring& loadout, const Kept& kept) const;
+    static std::map<std::wstring, std::wstring> Values(const Page& page);
+    std::wstring Put(size_t page, const std::map<std::wstring, std::wstring>& kept);
+    void Catch();                                             // mods that weren't there when the loadout changed
     std::wstring UseLoadout(const std::wstring& name);
     std::wstring OwnSettings(bool on);
     Screen FolderScreen();

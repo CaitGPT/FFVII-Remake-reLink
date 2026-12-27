@@ -119,6 +119,30 @@ static void More()
     Check("and to its own", Pick(Named(tools, L"Loadout"), 1) && Get(L"\\Mods\\Set\\set.ini") == two && two.find("Name=Cloud") != std::string::npos);
     tools = menu.Show(L"*tools", L"");
     Check("shared again", Pick(Named(tools, L"Separate Settings"), 1) && !b.Own(L"Two") && Get(L"\\Mods\\Set\\set.ini").find("Name=x") != std::string::npos);
+    // A mod that is away while the loadout changes
+    const auto two_way = [&](int v) { tools = menu.Show(L"*tools", L""); return Pick(Named(tools, L"Loadout"), v); };
+    const std::wstring here = dir + L"\\Mods\\Set\\reFramework.json", away = here + L".away";
+    tools = menu.Show(L"*tools", L"");
+    Check("two of its own", Pick(Named(tools, L"Separate Settings"), 0));
+    set = menu.Show(L"mod:set", L""); Named(set, L"Name")->type(L"Two's"); menu.Refresh();
+    MoveFileW(here.c_str(), away.c_str()); menu.Refresh();
+    Check("the mod is away: its file stays", two_way(0) && Get(L"\\Mods\\Set\\set.ini").find("Name=Two's") != std::string::npos);
+    MoveFileW(away.c_str(), here.c_str()); menu.Refresh();
+    Check("and gets the right settings when it is back", Get(L"\\Mods\\Set\\set.ini").find("Name=x") != std::string::npos);
+    Check("the other loadout's were kept", two_way(1) && Get(L"\\Mods\\Set\\set.ini").find("Name=Two's") != std::string::npos);
+    const std::wstring ini = dir + L"\\Mods\\Set\\set.ini";
+    SetFileAttributesW(ini.c_str(), FILE_ATTRIBUTE_READONLY);
+    const HANDLE held = CreateFileW(ini.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    Check("a file that can't be written is reported", !two_way(0));
+    two_way(1); two_way(0);
+    CloseHandle(held); SetFileAttributesW(ini.c_str(), FILE_ATTRIBUTE_NORMAL);
+    menu.Refresh();
+    Check("and caught up later", b.Current() == L"Default" && Get(L"\\Mods\\Set\\set.ini").find("Name=x") != std::string::npos && two_way(1) && Get(L"\\Mods\\Set\\set.ini").find("Name=Two's") != std::string::npos);
+    Put(L"\\data\\Profiles\\_shared.settings.json", "{ broken");
+    Check("a broken file is set aside", two_way(0) && Is(L"\\data\\Profiles\\_shared.settings.json.broken"));
+    two_way(1); tools = menu.Show(L"*tools", L""); Pick(Named(tools, L"Separate Settings"), 1);
+    Check("names of our own files", !b.Create(L"_shared", true, &why));
+
     Check("no loadout by the name of a settings file", b.Loadouts().size() == 2);
 
     // The last setup that worked

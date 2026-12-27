@@ -254,7 +254,7 @@ double Num(const Json& item, const wchar_t* key, const double* otherwise = nullp
 }
 void FileName(const std::wstring& name)
 {
-    if (name.empty() || name.size() > 128 || name[0] == L'.' || name.find_first_of(L"\\/:*?\"<>|") != name.npos)
+    if (name.empty() || name.size() > 128 || name[0] == L'.' || std::any_of(name.begin(), name.end(), [](wchar_t c) { return c < 32; }) || name.find_first_of(L"\\/:*?\"<>|") != name.npos)
         throw std::runtime_error("the settings file must be a file name in the mod's own folder");
     const std::wstring end = name.size() < 5 ? L"" : name.substr(name.find_last_of(L'.') + 1);
     if (_wcsicmp(end.c_str(), L"ini") && _wcsicmp(end.c_str(), L"json")) throw std::runtime_error("only INI and JSON settings files can be used");
@@ -279,7 +279,7 @@ std::wstring Submenu(const std::wstring& path)
 std::wstring Picture(const Json& v, const std::wstring& folder)    // a PNG beside the manifest
 {
     const std::wstring& name = v.text;
-    if (v.type != Json::String || name.size() < 5 || name.size() > 100 || name[0] == L'.' || name.find_first_of(L"\\/:*?\"<>|") != name.npos || _wcsicmp(name.c_str() + name.size() - 4, L".png"))
+    if (v.type != Json::String || name.size() < 5 || name.size() > 100 || name[0] == L'.' || std::any_of(name.begin(), name.end(), [](wchar_t c) { return c < 32; }) || name.find_first_of(L"\\/:*?\"<>|") != name.npos || _wcsicmp(name.c_str() + name.size() - 4, L".png"))
         throw std::runtime_error("a picture must be the name of a PNG file in the mod's own folder");
     return folder + L"\\" + name;
 }
@@ -311,7 +311,7 @@ Management ReadManagement(const Json& item)
         m.order = int(o->number);
     }
     const auto name = [](const std::wstring& s, const wchar_t* also) {
-        return !s.empty() && std::all_of(s.begin(), s.end(), [&](wchar_t c) { return (c >= L'a' && c <= L'z') || (c >= L'0' && c <= L'9') || c == L'_' || c == L'-' || wcschr(also, c); });
+        return !s.empty() && std::all_of(s.begin(), s.end(), [&](wchar_t c) { return (c >= L'a' && c <= L'z') || (c >= L'0' && c <= L'9') || c == L'_' || c == L'-' || (c && wcschr(also, c)); });
     };
     if (m.type == Management::Archive) {
         m.variants = Ids(item, L"variants");

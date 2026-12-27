@@ -42,13 +42,14 @@ void Browser::Refresh()
         LoadValues(p);
         for (const Setting& s : p.settings) if (!s.live && p.error.empty()) first_values.try_emplace(Id(s), s.values[size_t(s.current)]);
     }
+    Catch();
     items.clear();
     std::vector<bool> used(pages.size());
     for (Mod& m : library.List()) {
         Item item{std::move(m)};
         for (size_t p = 0; p < pages.size(); ++p) {
             const std::wstring a = Lower(pages[p].folder), b = Lower(item.mod.folder);
-            if ((item.mod.kind == Mod::Archive && !item.mod.ours) || used[p] || a.compare(0, b.size(), b) || (a.size() > b.size() && a[b.size()] != L'\\')) continue;
+            if ((item.mod.kind == Mod::Archive && !item.mod.ours) || used[p] || b.empty() || a.compare(0, b.size(), b) || (a.size() > b.size() && a[b.size()] != L'\\')) continue;
             used[p] = true;
             if (pages[p].settings.empty() && pages[p].error.empty()) break;   // it only says who made it, and the mod has that already
             item.page = int(p);
@@ -347,7 +348,7 @@ Screen Browser::ModScreen(Item& item, const std::wstring& submenu)
     std::vector<std::wstring> files;
     for (const auto& file : m.files) files.push_back(m.ours ? LastPart(file) : file);
     std::wstring about = Join(files, 3);
-    if (about.empty()) about = LastPart(m.folder);
+    if (about.empty()) about = m.folder.empty() && !m.files.empty() ? m.files[0] : LastPart(m.folder);
     s.rows.push_back(Info(W(Say::Kind), W(kind), about));
     if (!m.version.empty()) s.rows.push_back(Info(W(Say::Version), m.version, m.name + L" " + m.version));
     if (!m.author.empty()) s.rows.push_back(Info(W(Say::Author), m.author, m.author));
@@ -421,7 +422,7 @@ Screen Browser::ToolScreen()
             const std::wstring from = library.Own(library.Current()) ? library.Current() : L"";
             if (!from.empty()) error = Snapshot(from);
             if (error.empty() && !library.Restore(&why)) error = std::wstring(words->not_saved) + L" " + why;
-            if (error.empty() && !from.empty()) error = Bring(L"");
+            if (error.empty() && !from.empty()) error = Bring(L"", from);
             Refresh();
             return error;
         };
@@ -460,46 +461,110 @@ Screen Browser::ToolScreen()
 }
 // ---- Settings that belong to one loadout ----
 // The mods' files always hold the settings in use. What another loadout has is kept beside it, and put into those files when it is used.
-std::wstring Browser::Snapshot(const std::wstring& loadout)
+// A mod that isn't there at that moment, or whose file can't be written, still holds another loadout's settings. `waiting` says whose; it is put
+// right as soon as the mod is back.
+const wchar_t* const kWaiting = L"_waiting";
+bool Browser::ReadKept(const std::wstring& loadout, Kept* out, std::wstring* error) const   // none yet: true and empty
+{
+    out->clear();
+    std::string bytes;
+    const std::wstring path = library.SettingsFile(loadout);
+    if (!ReadFile(path, &bytes, 8 << 20)) {
+        if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES && GetLastError() != ERROR_ACCESS_DENIED) return true;
+        *error = std::wstring(words->not_saved) + L" " + LastPart(path);
+        return false;
+    }
+    try {
+        for (const auto& [id, values] : ParseJson(bytes).members) for (const auto& [key, v] : values.members) if (v.type == Json::String) (*out)[id][key] = v.text;
+    } catch (const std::exception&) {                          // set aside, not lost
+        out->clear();
+        MoveFileExW(path.c_str(), (path + L".broken").c_str(), MOVEFILE_REPLACE_EXISTING);
+    }
+    return true;
+}
+bool Browser::WriteKept(const std::wstring& loadout, const Kept& kept) const
 {
     const std::wstring path = library.SettingsFile(loadout);
     std::wstring text;
-    for (Page& p : pages) if (p.error.empty() && !p.id.empty() && !p.settings.empty()) {
-        LoadValues(p);
-        if (!p.error.empty()) continue;
-        text += (text.empty() ? L"\n  " : L",\n  ") + Quote(p.id) + L": {";
-        for (size_t n = 0; n < p.settings.size(); ++n) text += (n ? L", " : L" ") + Quote(p.settings[n].id) + L": " + Quote(p.settings[n].values[size_t(p.settings[n].current)]);
-        text += L" }";
+    for (const auto& [id, values] : kept) {
+        std::wstring all;
+        for (const auto& [key, v] : values) all += (all.empty() ? L" " : L", ") + Quote(key) + L": " + Quote(v);
+        text += (text.empty() ? L"\n  " : L",\n  ") + Quote(id) + L": {" + all + L" }";
     }
-    return MakeFolders(path.substr(0, path.find_last_of(L'\\'))) && WriteFile(path, Utf8(L"{" + text + L"\n}\n")) ? L"" : std::wstring(words->not_saved) + L" " + LastPart(path);
+    return MakeFolders(path.substr(0, path.find_last_of(L'\\'))) && WriteFile(path, Utf8(L"{" + text + L"\n}\n"));
 }
-std::wstring Browser::Bring(const std::wstring& loadout)
+std::map<std::wstring, std::wstring> Browser::Values(const Page& p)
 {
-    std::string bytes;
-    const std::wstring path = library.SettingsFile(loadout);
-    if (!ReadFile(path, &bytes, 1 << 20)) return L"";          // a new one starts with the settings as they are
-    std::wstring error;
-    try {
-        const Json root = ParseJson(bytes);
-        for (size_t p = 0; p < pages.size(); ++p) {
-            const Json* kept = pages[p].error.empty() && !pages[p].id.empty() ? root.Get(pages[p].id.c_str()) : nullptr;
-            if (!kept) continue;
-            std::vector<std::pair<size_t, int>> changes;
-            for (size_t n = 0; n < pages[p].settings.size(); ++n) {
-                Setting& s = pages[p].settings[n];
-                const Json* v = kept->Get(s.id.c_str());
-                if (!v || v->type != Json::String) continue;
-                auto at = std::find(s.values.begin(), s.values.end(), v->text);
-                if (at == s.values.end()) {                   // what the player typed, or had written there; not one that an update of the mod took away
-                    if (s.kind == Setting::Toggle || s.gauge || (s.kind == Setting::Text && !s.typed)) continue;
-                    at = s.values.insert(s.values.end(), v->text);
-                }
-                changes.emplace_back(n, int(at - s.values.begin()));
-            }
-            if (const auto e = Change(p, changes); !e.empty()) error = e;
+    std::map<std::wstring, std::wstring> all;
+    for (const Setting& s : p.settings) all[s.id] = s.values[size_t(s.current)];
+    return all;
+}
+std::wstring Browser::Put(size_t p, const std::map<std::wstring, std::wstring>& kept)
+{
+    std::vector<std::pair<size_t, int>> changes;
+    for (size_t n = 0; n < pages[p].settings.size(); ++n) {
+        Setting& s = pages[p].settings[n];
+        const auto v = kept.find(s.id);
+        if (v == kept.end()) continue;
+        auto at = std::find(s.values.begin(), s.values.end(), v->second);
+        if (at == s.values.end()) {                           // what the player typed, or had written there; not one that an update of the mod took away
+            if (s.kind == Setting::Toggle || s.gauge || (s.kind == Setting::Text && !s.typed)) continue;
+            at = s.values.insert(s.values.end(), v->second);
         }
-    } catch (const std::exception& e) { error = LastPart(path) + L": " + Wide(e.what()); }
+        changes.emplace_back(n, int(at - s.values.begin()));
+    }
+    return Change(p, changes);
+}
+std::wstring Browser::Snapshot(const std::wstring& loadout)
+{
+    Kept kept, waiting;
+    std::wstring error;
+    if (!ReadKept(loadout, &kept, &error) || !ReadKept(kWaiting, &waiting, &error)) return error;
+    for (Page& p : pages) if (p.error.empty() && !p.id.empty() && !p.settings.empty() && !waiting.count(p.id)) {
+        LoadValues(p);
+        if (p.error.empty()) kept[p.id] = Values(p);
+    }
+    return WriteKept(loadout, kept) ? L"" : std::wstring(words->not_saved) + L" " + LastPart(library.SettingsFile(loadout));
+}
+std::wstring Browser::Bring(const std::wstring& loadout, const std::wstring& from)
+{
+    Kept kept, waiting;
+    std::wstring error;
+    if (!ReadKept(loadout, &kept, &error) || !ReadKept(kWaiting, &waiting, &error)) return error;
+    for (const auto& [id, values] : kept) {
+        size_t p = 0;
+        while (p < pages.size() && !(pages[p].error.empty() && pages[p].id == id)) ++p;
+        const std::wstring e = p < pages.size() ? Put(p, values) : L"";
+        if (!e.empty()) error = e;
+        if (p < pages.size() && e.empty()) waiting.erase(id);
+        else waiting[id].try_emplace(L"from", from);
+    }
+    if (!WriteKept(kWaiting, waiting) && error.empty()) error = std::wstring(words->not_saved) + L" " + LastPart(library.SettingsFile(kWaiting));
     return error;
+}
+void Browser::Catch()
+{
+    Kept waiting, kept, theirs;
+    std::wstring error;
+    if (!ReadKept(kWaiting, &waiting, &error) || waiting.empty()) return;
+    const std::wstring now = library.Own(library.Current()) ? library.Current() : L"";
+    if (!ReadKept(now, &kept, &error)) return;
+    bool any = false;
+    for (size_t p = 0; p < pages.size(); ++p) {
+        const auto w = pages[p].error.empty() ? waiting.find(pages[p].id) : waiting.end();
+        if (w == waiting.end()) continue;
+        const std::wstring from = w->second[L"from"];
+        if (from != now) {
+            const bool there = GetFileAttributesW(library.SettingsFile(from).c_str()) != INVALID_FILE_ATTRIBUTES;   // or that loadout was removed
+            if (there && !ReadKept(from, &theirs, &error)) continue;
+            theirs[pages[p].id] = Values(pages[p]);
+            if (there && !WriteKept(from, theirs)) continue;
+            if (const auto k = kept.find(pages[p].id); k != kept.end() && !Put(p, k->second).empty()) continue;
+        }
+        waiting.erase(w);
+        any = true;
+    }
+    if (any) WriteKept(kWaiting, waiting);
 }
 std::wstring Browser::UseLoadout(const std::wstring& name)
 {
@@ -507,9 +572,10 @@ std::wstring Browser::UseLoadout(const std::wstring& name)
     if (name == was) return L"";
     const bool from = library.Own(was), to = library.Own(name);
     std::wstring why, error;
+    if (Kept kept; (from || to) && !ReadKept(to ? name : L"", &kept, &error)) return error;   // before anything changes
     if (from || to) error = Snapshot(from ? was : L"");
     if (error.empty() && !library.Use(name, &why)) error = std::wstring(words->not_saved) + L" " + why;
-    else if (error.empty() && (from || to)) error = Bring(to ? name : L"");
+    else if (error.empty() && (from || to)) error = Bring(to ? name : L"", from ? was : L"");
     Refresh();
     return error;
 }
@@ -519,7 +585,7 @@ std::wstring Browser::OwnSettings(bool on)
     if (library.Own(name) == on) return L"";
     std::wstring why, error = Snapshot(on ? L"" : name);
     if (error.empty() && !library.SetOwn(on, &why)) error = std::wstring(words->not_saved) + L" " + why;
-    else if (error.empty()) error = Bring(on ? name : L"");
+    else if (error.empty()) error = Bring(on ? name : L"", on ? L"" : name);
     Refresh();
     return error;
 }

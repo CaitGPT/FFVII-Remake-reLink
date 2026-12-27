@@ -123,12 +123,11 @@ void WaitForTheOther()
 relink::Browser* the_browser;
 relink::Library* the_library;
 std::wstring game_folder;
-void Run()
+void Menu()
 {
     const ULONGLONG t0 = GetTickCount64();
     relink::Browser& browser = *the_browser;
     const std::wstring& game = game_folder;
-    const relink::Places where = the_library->Where();
     browser.restart = Restart;
     browser.game = game.substr(0, game.find(L"\\End\\"));
     browser.game = browser.game.substr(browser.game.find_last_of(L'\\') + 1);
@@ -141,7 +140,7 @@ void Run()
     if (!relink::FindSites(&sites, &missing)) {
         rb::Log("not found in this version of the game: %s", missing.c_str());
         rb::Notice(L"reLink for Remake does not work with this version of FINAL FANTASY VII REMAKE INTERGRADE yet.\n\n"
-                   L"There is no Mods entry in Options. The game itself and your mods are not affected.");
+                   L"There is no Mods entry in Options. The game itself is not affected, and your mods are loaded as before.");
         return;
     }
     if (!relink::StartMenu(sites, browser)) {
@@ -149,14 +148,21 @@ void Run()
         return;
     }
     std::string field;
-    relink::first_frame = [] { relink::StartPlugins(*the_library, *the_browser, game_folder.c_str(), false); };
-    const bool quick = relink::FindField(&field);
-    if (relink::StartField(main_thread, sites.select) && quick) { browser.quick_key = relink::QuickKey; browser.set_quick_key = relink::SetQuickKey; }
+    if (relink::FindField(&field)) {
+        relink::StartField(sites.select);
+        browser.quick_key = relink::QuickKey; browser.set_quick_key = relink::SetQuickKey; }
     else rb::Log("no quick key in this version: %s", field.c_str());
     rb::Log("ready (%llu ms)", GetTickCount64() - t0);
+}
+void Run()
+{
+    // What reLink starts doesn't depend on the menu
+    relink::first_frame = [] { relink::StartPlugins(*the_library, *the_browser, game_folder.c_str(), false); };
+    if (!relink::HookFrames(main_thread)) rb::Log("the plugins can't be started in this version");
+    Menu();
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);
     relink::LookForUpdate();
-    browser.Look(where);
+    the_browser->Look(the_library->Where());
     Sleep(60000);
     Started();
     the_library->Good();

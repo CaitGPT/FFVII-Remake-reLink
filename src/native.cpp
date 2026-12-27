@@ -52,10 +52,9 @@ bool FindNatives(const std::vector<std::vector<Wanted>*>& wanted, std::string* m
     const auto* p = reinterpret_cast<const uint8_t*>(rb::exe + text->VirtualAddress);
     // A weak pointer is looked up: cmp index, [count]; jge; index * 3; mov rax, [objects]; lea r8, [rax + rcx * 8]; test. Many places do it, with the same table
     static const uint8_t middle[] = {0x48, 0x8D, 0x0C, 0x40, 0x48, 0x8B, 0x05}, after[] = {0x4C, 0x8D, 0x04, 0xC8, 0x4D, 0x85, 0xC0};
-    object_table = object_count = 0;
     for (size_t i = 0; i + 40 < text->Misc.VirtualSize && !object_table; ++i)
         if (p[i] == 0x3B && p[i + 1] == 0x05 && p[i + 6] == 0x7D && !memcmp(p + i + 8, middle, 7) && !memcmp(p + i + 19, after, 7)) {
-            object_count = rb::Rel32(uintptr_t(p + i + 2));
+            object_count = rb::Rel32(uintptr_t(p + i + 2));   // the table last: who has it has both
             object_table = rb::Rel32(uintptr_t(p + i + 15));
         }
     if (!object_table || object_count <= object_table || object_count - object_table > 0x20) no("objects");
