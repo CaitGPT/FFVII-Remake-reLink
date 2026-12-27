@@ -124,7 +124,7 @@ static_assert(sizeof(Triangle) == 0x60);
 
 // The screen, 1920 x 1080: a row of the list is 51 high
 constexpr float kIconX = 160, kIconY = 92, kIconSize = 22, kRow = 51, kPictureX = 1452, kPictureY = 137, kPictureWidth = 372, kPictureHeight = 220;
-constexpr int kRows = 15;
+constexpr int kRows = 16;                      // 15 fit; half a row above and below when the list stops in between
 
 struct Reading { std::mutex lock; bool done = false; Pixels size; std::vector<Patch> patches; };
 struct Texture {
@@ -139,7 +139,7 @@ struct Texture {
 void* menu;
 void *canvas, *image_class;
 std::map<std::wstring, Texture> textures;
-struct Image { void* widget = nullptr; void* slot = nullptr; void* texture = nullptr; int visible = -1; bool dim = false; };
+struct Image { void* widget = nullptr; void* slot = nullptr; void* texture = nullptr; int visible = -1; bool dim = false; float y = -1; };
 Image icons[kRows], panel;
 std::vector<void*> spare;                      // holders whose picture is no longer needed
 
@@ -277,14 +277,16 @@ void ShowPictures(void* m, const Shown& now)
         const Texture* t = size_t(row) < now.icons.size() && !now.icons[size_t(row)].empty() ? Get(L"*" + now.icons[size_t(row)]) : nullptr;
         if (t && !i.widget) {
             i.widget = NewImage(20, &i.slot);
-            if (i.widget) Place(i, kIconX, kIconY + kRow * float(row), kIconSize, kIconSize);
         }
+        const float y = kIconY + kRow * float(row) - now.up;
         if (t && i.widget) {
             Put(i, t->target);
             if (i.dim != now.dim) Args().Add(now.dim ? 0.3f : 1.0f).Call(code[kFade].code, i.widget);
             i.dim = now.dim;
+            if (i.y != y) Place(i, kIconX, y, kIconSize, kIconSize);
+            i.y = y;
         }
-        Show(i, t != nullptr);
+        Show(i, t && y > kIconY - 15 && y < kIconY + kRow * 15 - 36);
     }
     const Texture* t = Get(now.picture);
     if (t && !panel.widget) panel.widget = NewImage(-1, &panel.slot);

@@ -18,6 +18,7 @@ bool FindPictures(std::string* missing);
 void PicturesFor(void* menu, bool again);                            // the menu was made, or made again
 struct Shown {
     std::vector<std::wstring> icons;                                 // of the rows that can be seen, from the top; "" for none
+    float up = 0;                                                    // the first row is so far above its place
     bool dim = false;                                                // the list is in the background
     std::wstring picture;                                            // a file
     bool operator==(const Shown&) const = default;

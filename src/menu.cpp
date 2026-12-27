@@ -150,6 +150,7 @@ void SetHelp(Menu m, int row, const std::wstring& text)
     if (OptionInfo* info = Info(m, row)) { Drop(memory, info->help); info->help = MakeString(memory, text); }
 }
 
+constexpr float kRow = 51;                     // the height of a row
 // A list scrolls when it may not show every row at once: the same three fields the game sets for a long page of options
 void Rows(void* box, int count)
 {
@@ -180,6 +181,12 @@ void ShowRows(Menu m, const std::vector<uint8_t>& ids, int row)
     Rows(box, int(ids.size()));
     Call<void (*)(void*)>(sites.refresh, box);
     Call<void (*)(void*, int32_t, int32_t, uint32_t, uint8_t, void*)>(sites.select, box, 0, row, 0u, uint8_t(0), nullptr);
+    // The list stays scrolled as it was: far enough to see the row again
+    if (uint8_t* inner = At<uint8_t*>(box, 0x7D8)) {
+        float& down = At<float>(inner, 0x4F0);
+        const int count = int(ids.size()), last = std::max(0, count - 15), least = std::clamp(row - 14, 0, last), most = std::clamp(row, 0, last);
+        down = std::clamp(down, float(least) * kRow, float(most) * kRow);
+    }
 }
 // The list of mods, on the row of the entry it showed before
 void ShowMods(Menu m, const std::wstring& at)
@@ -365,20 +372,23 @@ void OnCategory(Menu m, int32_t row, bool b)
     if (Open(m)) Title(m, screen.title);
 }
 // The symbols of the rows that can be seen, and the picture of the row the player is on
-int FirstVisible(Menu m)
+float Scrolled(Menu m)
 {
     void* box = Categories(m);
     uint8_t* inner = box ? At<uint8_t*>(box, 0x7D8) : nullptr;
-    const float down = inner ? At<float>(inner, 0x4F0) : 0;                    // how far it is scrolled; a row is 51 high
-    return down > 0 && down < 51 * 256 ? int(down / 51 + 0.5f) : 0;
+    uint8_t* list_box = inner ? At<uint8_t*>(inner, 0x4F8) : nullptr;
+    const float down = list_box ? At<float>(list_box, 0x338) : 0;              // where it is now, on its way to the place at +4F0
+    return down > 0.5f && down < kRow * 256 ? down : 0;
 }
 void Pictures(Menu m)
 {
     Shown s;
     if (inside) {
         s.dim = State(m) != 1;
-        const int top = FirstVisible(m);
-        for (int i = top; i >= 0 && i < top + 15 && size_t(i) < entries.size(); ++i) { const wchar_t* symbol = Symbol(entries[size_t(i)].icon); s.icons.push_back(symbol ? symbol : L"sliders"); }
+        const float down = Scrolled(m);
+        const int top = int(down / kRow);
+        s.up = down - float(top) * kRow;
+        for (int i = top; i < top + 16 && size_t(i) < entries.size(); ++i) { const wchar_t* symbol = Symbol(entries[size_t(i)].icon); s.icons.push_back(symbol ? symbol : L"sliders"); }
         if (!s.dim) { const int r = CategoryRow(m); if (r >= 0 && size_t(r) < entries.size()) s.picture = entries[size_t(r)].picture; }
         else { const auto* r = At(OptionRow(m)); s.picture = r && !r->picture.empty() ? r->picture : screen.picture; }
     }
