@@ -158,7 +158,12 @@ void Rows(void* box, int count)
         At<int32_t>(box, 0x75C) = most;
         if (uint8_t* inner = At<uint8_t*>(box, 0x7D8)) {
             At<int32_t>(inner, 0x734) = most;
-            if (uint8_t* list_box = At<uint8_t*>(inner, 0x4F8)) At<int32_t>(list_box, 0x46C) = most;
+            if (uint8_t* list_box = At<uint8_t*>(inner, 0x4F8)) {
+                At<int32_t>(list_box, 0x46C) = most;
+                // The game lets the left list draw 50 above and 200 below its place: rows that scrolled out would be seen there
+                for (float* extra : {&At<float>(box, 0x780), &At<float>(list_box, 0x1C)})
+                    if (extra[0] == 50 && extra[2] == 0 && ((extra[1] == 50 && extra[3] == 200) || (extra[1] == 2 && extra[3] == 2))) { extra[1] = most ? 2.0f : 50.0f; extra[3] = most ? 2.0f : 200.0f; }
+            }
         }
     }
     Call<void (*)(void*, int32_t)>(sites.set_count, box, int32_t(count));
@@ -360,7 +365,13 @@ void OnCategory(Menu m, int32_t row, bool b)
     if (Open(m)) Title(m, screen.title);
 }
 // The symbols of the rows that can be seen, and the picture of the row the player is on
-int FirstVisible(Menu) { return 0; }
+int FirstVisible(Menu m)
+{
+    void* box = Categories(m);
+    uint8_t* inner = box ? At<uint8_t*>(box, 0x7D8) : nullptr;
+    const float down = inner ? At<float>(inner, 0x4F0) : 0;                    // how far it is scrolled; a row is 51 high
+    return down > 0 && down < 51 * 256 ? int(down / 51 + 0.5f) : 0;
+}
 void Pictures(Menu m)
 {
     Shown s;

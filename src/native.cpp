@@ -146,6 +146,20 @@ uint64_t MakeName(Native string_to_name, const char* text)
     string_to_name(nullptr, frame, result);
     return At<uint64_t>(result, 0);
 }
+Native FunctionOf(void* its_class, uint64_t name)
+{
+    Native found = nullptr;
+    EachObject([&](void* o) {
+        if (At<uint64_t>(o, 0x18) != name || At<void*>(o, 0x20) != its_class) return false;
+        const uintptr_t f = At<uintptr_t>(o, 0xB8);
+        const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(rb::exe + reinterpret_cast<const IMAGE_DOS_HEADER*>(rb::exe)->e_lfanew);
+        const IMAGE_SECTION_HEADER* text = IMAGE_FIRST_SECTION(nt);
+        const uintptr_t start = rb::exe + text->VirtualAddress;
+        if (f >= start && f + 0x100 < start + text->Misc.VirtualSize && ReadsFrame(f)) found = reinterpret_cast<Native>(f);
+        return true;
+    });
+    return found;
+}
 Object NewestObject(uint64_t class_name)
 {
     Object f;

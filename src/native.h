@@ -31,6 +31,7 @@ bool ArgsFit(Native code);                     // this version of the game reads
 
 uint64_t MakeName(Native string_to_name, const char* text);
 struct Object { void* at = nullptr; int number = -1; };
+Native FunctionOf(void* its_class, uint64_t name);   // null when it isn't there
 Object NewestObject(uint64_t class_name);      // by the number in its name; a class's default object doesn't count
 extern uintptr_t object_table, object_count;   // 24 bytes for each object
 template <class F> void EachObject(F f)        // f(object): true to stop

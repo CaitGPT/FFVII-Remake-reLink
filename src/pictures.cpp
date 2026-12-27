@@ -105,14 +105,15 @@ const wchar_t* Symbol(const std::wstring& icon)
 // ---- On the screen ----
 namespace {
 template <class T> T& At(void* o, size_t offset) { return *reinterpret_cast<T*>(static_cast<uint8_t*>(o) + offset); }
-enum { kName, kSpawn, kAddToCanvas, kPosition, kSize, kDepth, kImage, kFade, kVisible, kBegin, kClear, kCreate, kEnd, kTriangles };
+enum { kName, kSpawn, kAddToCanvas, kPosition, kSize, kDepth, kImage, kFade, kVisible, kBegin, kClear, kCreate, kEnd, kTriangles, kAnchors };
 std::vector<Wanted> code = {
-    {"Conv_StringToInt *Conv_StringToName Conv_StringToRotator"}, {"SpawnForceFeedbackAttached *SpawnObject SpawnSound2D"}, {"*AddChildToCanvas $"},
-    {"*SetPosition SetSize SetZOrder"}, {"SetPosition *SetSize SetZOrder"}, {"SetPosition SetSize *SetZOrder"},
+    {"Conv_StringToInt *Conv_StringToName Conv_StringToRotator"}, {"SpawnForceFeedbackAttached *SpawnObject SpawnSound2D"}, {"*AddChildToCanvas SetContentColorAndOpacity"},
+    {"*SetPosition SetSize SetXAngle"}, {"SetPosition *SetSize SetXAngle"}, {"SetXAngle SetYAngle *SetZOrder"},
     {"GetDynamicMaterial SetBrush SetBrushFromAsset SetBrushFromMaterial *SetBrushFromTexture SetBrushFromTextureDynamic SetColorAndOpacity SetOpacity"},
     {"GetDynamicMaterial SetBrush SetBrushFromAsset SetBrushFromMaterial SetBrushFromTexture SetBrushFromTextureDynamic SetColorAndOpacity *SetOpacity"},
     {"SetUserFocus *SetVisibility"}, {"*BeginDrawCanvasToRenderTarget BreakSkinWeightInfo"}, {"*ClearRenderTarget2D ConvertRenderTargetToTexture2DEditorOnly"},
-    {"*CreateRenderTarget2D DrawMaterialToRenderTarget"}, {"DrawMaterialToRenderTarget *EndDrawCanvasToRenderTarget ExportRenderTarget"}, {"K2_DrawTexture *K2_DrawTriangle K2_Project"}};
+    {"*CreateRenderTarget2D DrawMaterialToRenderTarget"}, {"DrawMaterialToRenderTarget *EndDrawCanvasToRenderTarget ExportRenderTarget"}, {"K2_DrawTexture *K2_DrawTriangle K2_Project"},
+    {"GetYAngle GetZOrder SetAlignment *SetAnchors SetAutoSize"}};
 bool ready = false;
 
 struct Point { float x, y; };
@@ -121,8 +122,8 @@ struct Corner { Point at, uv; Color color; };
 struct Triangle { Corner corners[3]; };
 static_assert(sizeof(Triangle) == 0x60);
 
-// The screen, 1920 x 1080: a row of the list is 52 high
-constexpr float kIconX = 157, kIconY = 88, kIconSize = 30, kRow = 51.2f, kPictureX = 1452, kPictureY = 137, kPictureWidth = 372, kPictureHeight = 220;
+// The screen, 1920 x 1080: a row of the list is 51 high
+constexpr float kIconX = 160, kIconY = 92, kIconSize = 22, kRow = 51, kPictureX = 1452, kPictureY = 137, kPictureWidth = 372, kPictureHeight = 220;
 constexpr int kRows = 15;
 
 struct Reading { std::mutex lock; bool done = false; Pixels size; std::vector<Patch> patches; };
@@ -148,7 +149,8 @@ void* NewImage(int depth, void** slot)
     if (!image) return nullptr;
     Args().Add(uint8_t(1)).Call(code[kVisible].code, image);                   // gone, until there is something to show
     *slot = reinterpret_cast<void*>(Args().Add(image).Call(code[kAddToCanvas].code, canvas));
-    if (*slot) Args().Add(int32_t(depth)).Call(code[kDepth].code, *slot);
+    struct Anchors { Point least, most; };
+    if (*slot) { Args().Add(int32_t(depth)).Call(code[kDepth].code, *slot); Args().Add(Anchors{{0.5f, 0.5f}, {0.5f, 0.5f}}).Call(code[kAnchors].code, *slot); }
     return *slot ? image : nullptr;
 }
 void Show(Image& i, bool on)
@@ -163,7 +165,7 @@ void Put(Image& i, void* texture)
 }
 void Place(Image& i, float x, float y, float w, float h)
 {
-    Args().Add(Point{x, y}).Call(code[kPosition].code, i.slot);
+    Args().Add(Point{x - 960, y - 540}).Call(code[kPosition].code, i.slot);   // from the middle, as the game's own lists: on a wider screen they stay together
     Args().Add(Point{w, h}).Call(code[kSize].code, i.slot);
 }
 Texture* Get(const std::wstring& name)         // null while it isn't there yet
@@ -218,10 +220,10 @@ void Draw()
         triangles.clear();
         for (size_t i = t.drawn; i < t.drawn + count; ++i) {
             const Patch& p = patches[i];
-            Corner c[4];
+            Corner c[4];                       // the game takes red and blue the other way round here
             for (int k = 0; k < 4; ++k) {
                 const uint32_t v = p.colors[k];
-                c[k] = {{float(p.x + (k & 1 ? p.w : 0)), float(p.y + (k & 2 ? p.h : 0))}, {0, 0}, {Linear(v & 0xFF), Linear(v >> 8 & 0xFF), Linear(v >> 16 & 0xFF), float(v >> 24) / 255.0f}};
+                c[k] = {{float(p.x + (k & 1 ? p.w : 0)), float(p.y + (k & 2 ? p.h : 0))}, {0, 0}, {Linear(v >> 16 & 0xFF), Linear(v >> 8 & 0xFF), Linear(v & 0xFF), float(v >> 24) / 255.0f}};
             }
             triangles.push_back({{c[0], c[1], c[3]}});
             triangles.push_back({{c[0], c[3], c[2]}});
@@ -254,12 +256,17 @@ void PicturesFor(void* m, bool again)
     textures.clear(); spare.clear();
     for (Image& i : icons) i = {};
     panel = {};
-    const uint64_t class_name = MakeName(code[kName].code, "Class"), image = MakeName(code[kName].code, "Image"), panel_name = MakeName(code[kName].code, "CanvasPanel");
-    if (!image_class) EachObject([&](void* o) { void* c = At<uint64_t>(o, 0x18) == image ? At<void*>(o, 0x10) : nullptr; if (c && At<uint64_t>(c, 0x18) == class_name) image_class = o; return image_class != nullptr; });
+    const uint64_t class_name = MakeName(code[kName].code, "Class"), image = MakeName(code[kName].code, "EndImage"), panel_name = MakeName(code[kName].code, "EndCanvasPanel");
+    const bool fresh = !image_class;
+    if (fresh) EachObject([&](void* o) { void* c = At<uint64_t>(o, 0x18) == image ? At<void*>(o, 0x10) : nullptr; if (c && At<uint64_t>(c, 0x18) == class_name) image_class = o; return image_class != nullptr; });
+    // The game's image does these its own way, and a second class has functions of the same names: so from the class itself
+    if (fresh && image_class) for (const auto& [which, name] : {std::pair{kImage, "SetBrushFromTexture"}, std::pair{kFade, "SetOpacity"}})
+        if (Native its = FunctionOf(image_class, MakeName(code[kName].code, name))) code[which].code = its; else { rb::Log("no pictures: %s not found", name); ready = false; return; }
     void* tree = At<void*>(m, 0x198);
     void* root = tree ? At<void*>(tree, 0x28) : nullptr;
     void* its_class = root ? At<void*>(root, 0x10) : nullptr;
-    if (!image_class || !its_class || At<uint64_t>(its_class, 0x18) != panel_name) { rb::Log("no pictures: the Options screen is built in another way"); return; }
+    while (its_class && At<uint64_t>(its_class, 0x18) != panel_name) its_class = At<void*>(its_class, 0x30);   // the game's own kind of canvas
+    if (!image_class || !its_class) { rb::Log("no pictures: the Options screen is built in another way"); return; }
     canvas = root;
 }
 void ShowPictures(void* m, const Shown& now)
