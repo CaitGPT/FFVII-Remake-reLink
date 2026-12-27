@@ -7,6 +7,8 @@
 #include <cstdarg>
 #include <cstdio>
 #include <thread>
+#include <objbase.h>
+#include <shellapi.h>
 
 namespace rb {
 static std::wstring log_path;
@@ -37,6 +39,7 @@ void Notice(const std::wstring& text)
 
 namespace {
 constexpr wchar_t kWaitFor[] = L"RELINK_WAIT_FOR";    // set for the game we start again: the process it has to wait for
+constexpr wchar_t kStore[] = L"RELINK_STORE";          // and what then starts the game
 std::wstring start_mark;                       // counts starts that never got going; gone once this one has
 
 void Started()
@@ -59,18 +62,36 @@ BOOL CALLBACK CloseOurs(HWND window, LPARAM)
     if (process == GetCurrentProcessId() && IsWindowVisible(window) && !GetWindow(window, GW_OWNER)) PostMessageW(window, WM_CLOSE, 0, 0);
     return TRUE;
 }
+// Epic's sign-in code works for one start only, so the store has to start the game. Its address, or "" for the EXE itself.
+std::wstring StoreAddress()
+{
+    const auto plain = [](std::wstring id) { for (wchar_t c : id) if (c >= 128 || !iswalnum(c)) return std::wstring(); return id; };
+    const std::wstring words = GetCommandLineW(), key = L"-epicapp=";
+    if (size_t at = relink::Lower(words).find(key); at != words.npos) {
+        at += key.size();
+        const std::wstring id = plain(words.substr(at, words.find_first_of(L" \"", at) - at));
+        if (!id.empty()) return L"com.epicgames.launcher://apps/" + id + L"?action=launch&silent=true";
+    }
+    wchar_t id[32];
+    const DWORD n = GetEnvironmentVariableW(L"SteamAppId", id, 32);
+    if (n && n < 32 && !plain(id).empty()) return std::wstring(L"steam://rungameid/") + id;
+    return L"";
+}
 void Restart()                                 // the same EXE with the same words; it waits in our start for this one to be gone
 {
     wchar_t exe[2048];
     const DWORD n = GetModuleFileNameW(nullptr, exe, 2048);
     if (!n || n >= 2048) return;
     std::wstring words = GetCommandLineW();
+    const std::wstring store = StoreAddress();
     STARTUPINFOW info{sizeof(info)};
     PROCESS_INFORMATION made{};
     SetEnvironmentVariableW(kWaitFor, std::to_wstring(GetCurrentProcessId()).c_str());
+    SetEnvironmentVariableW(kStore, store.empty() ? nullptr : store.c_str());
     const BOOL ok = CreateProcessW(exe, words.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &info, &made);
     SetEnvironmentVariableW(kWaitFor, nullptr);
-    rb::Log("restart: %s", ok ? "started again, closing this one" : "the game could not be started again");
+    SetEnvironmentVariableW(kStore, nullptr);
+    rb::Log("restart: %s", !ok ? "the game could not be started again" : store.empty() ? "started again, closing this one" : relink::Utf8(L"closing, then " + store).c_str());
     if (!ok) return;
     CloseHandle(made.hThread); CloseHandle(made.hProcess);
     EnumWindows(CloseOurs, 0);
@@ -82,9 +103,17 @@ void WaitForTheOther()
     if (!n || n >= 16) return;
     SetEnvironmentVariableW(kWaitFor, nullptr);
     HANDLE other = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, DWORD(_wtoi(text)));
-    if (!other) return;
-    if (WaitForSingleObject(other, 90000) == WAIT_TIMEOUT) ExitProcess(0);   // the player kept playing after all
-    CloseHandle(other);
+    if (other) {
+        if (WaitForSingleObject(other, 90000) == WAIT_TIMEOUT) ExitProcess(0);   // the player kept playing after all
+        CloseHandle(other);
+    }
+    wchar_t store[300];
+    const DWORD length = GetEnvironmentVariableW(kStore, store, 300);
+    SetEnvironmentVariableW(kStore, nullptr);
+    if (!length || length >= 300) return;
+    Sleep(4000);                               // the store has to notice that the game has ended
+    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    if (reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", store, nullptr, nullptr, SW_SHOWNORMAL)) > 32) ExitProcess(0);
 }
 
 void Run(std::wstring game, relink::Library* library, std::vector<std::wstring> places)
@@ -106,7 +135,6 @@ void Run(std::wstring game, relink::Library* library, std::vector<std::wstring> 
                    L"There is no Mods entry in Options. The game itself and your mods are not affected.");
         return;
     }
-    if (!relink::FindKeyNames(&sites)) rb::Log("some key names were not found: their shortcuts are missing");
     if (!relink::StartMenu(sites, browser)) {
         rb::Notice(L"reLink for Remake could not add its Mods entry to Options.\n\nPlease send the file reLink.log from its folder with your report.");
         return;

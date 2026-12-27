@@ -127,7 +127,7 @@ std::vector<Entry> Browser::Entries() const
         else if (Waits(*i)) label += std::wstring(L" [") + W(Say::Waiting) + L"]";
         else if (!m.on) label += std::wstring(L" [") + words->off + L"]";
         const std::wstring help = i->page >= 0 && !pages[size_t(i->page)].error.empty() ? pages[size_t(i->page)].error : m.description;
-        out.push_back({m.key, label, (help.empty() ? L"" : help + L"\n") + W(Say::ListKeys)});
+        out.push_back({m.key, label, help.empty() ? std::wstring(W(Say::ListKeys)) : help.size() < 70 ? help + L"  " + W(Say::ListKeys) : help});
     }
     return out;
 }
@@ -216,7 +216,7 @@ void Browser::SettingRows(Screen& screen, size_t p, const std::wstring& submenu)
         const std::wstring fold = page.id + L"|" + submenu + L"|" + s.group;
         if (s.group != group && !s.group.empty()) {
             Row r;
-            r.does = Row::Press; r.label = s.group; r.help = W(Say::GroupHelp); r.values = {folded.count(fold) ? L"+" : L"−"};
+            r.does = Row::Press; r.label = s.group; r.help = W(Say::GroupHelp); r.values = {folded.count(fold) ? L"+" : L"-"};
             r.press = [this, fold] { if (!folded.erase(fold)) folded.insert(fold); return std::wstring(); };
             screen.rows.push_back(r);
         }
@@ -259,7 +259,7 @@ Screen Browser::ModScreen(Item& item, const std::wstring& submenu)
     s.rows.push_back(Info(W(Say::Kind), W(kind), about));
     if (!m.version.empty()) s.rows.push_back(Info(W(Say::Version), m.version, m.name + L" " + m.version));
     if (!m.author.empty()) s.rows.push_back(Info(W(Say::Author), m.author, m.author));
-    if (!m.overlaps.empty()) s.rows.push_back(Info(W(Say::SameFiles), m.overlaps.size() == 1 ? m.overlaps[0] : std::to_wstring(m.overlaps.size()), Join(m.overlaps, 4) + L"\n" + W(Say::SameFilesHelp)));
+    if (!m.overlaps.empty()) s.rows.push_back(Info(W(Say::SameFiles), m.overlaps.size() == 1 ? m.overlaps[0] : std::to_wstring(m.overlaps.size()), Join(m.overlaps, 4) + L". " + W(Say::SameFilesHelp)));
     if (library.Failed(m.key)) s.rows.push_back(Info(W(Say::Status), W(Say::Failed), W(Say::FailedHelp)));
     return s;
 }
@@ -343,7 +343,7 @@ Screen Browser::OrderScreen()
         r.does = Row::Pick; r.current = int(i); r.values = numbers;
         r.label = item ? item->mod.name : keys[i];
         if (item && !item->mod.on) r.label += std::wstring(L" [") + words->off + L"]";
-        r.help = (item && !item->mod.overlaps.empty() ? std::wstring(W(Say::SameFiles)) + L": " + Join(item->mod.overlaps, 3) + L"\n" : L"") + W(Say::OrderRowHelp) + L" " + words->restart;
+        r.help = (item && !item->mod.overlaps.empty() ? std::wstring(W(Say::SameFiles)) + L": " + Join(item->mod.overlaps, 3) + L". " : L"") + W(Say::OrderRowHelp) + L" " + words->restart;
         r.pick = [this, keys, i](int v) {
             auto moved = keys;
             const auto key = moved[i];

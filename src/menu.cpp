@@ -39,7 +39,8 @@ struct Level { std::wstring submenu; int row; };
 std::vector<Level> levels;                     // the way back out of submenus; the last one's submenu is the one shown
 std::wstring open_entry, notice;               // the mod whose page is open; what went wrong with the last change
 bool stale = false;                            // the page is to be made anew
-struct { bool on = false, fresh = false; int row = 0; std::wstring text; } typing;
+struct { bool on = false, fresh = false; int row = 0; uint64_t since = 0; std::wstring text; } typing;
+struct { uint32_t code = 0; uint64_t since = 0; } held;     // the game reports one press several times, once for each thing the key does in menus
 int first = 0;                                 // the number of the category "Mods"; the rows of the mod list follow
 Menu current = nullptr;                        // the menu our pages are in
 bool inside = false;                           // the left list shows the mods
@@ -245,6 +246,7 @@ void StopTyping(Menu m, bool take)
 {
     if (!typing.on) return;
     typing.on = false;
+    typing.since = GetTickCount64();
     auto* r = At(typing.row);
     if (take && r) Did(r->label + L" = " + typing.text, r->type(typing.text));
     else ShowTyping(m);
@@ -255,6 +257,7 @@ void StartTyping(Menu m, int row)
     typing = {};
     typing.on = typing.fresh = true;
     typing.row = row;
+    typing.since = GetTickCount64();
     typing.text = screen.rows[size_t(row)].draft;
     ShowTyping(m);
     if (pad_used && GetModuleHandleW(L"gameoverlayrenderer64.dll")) ShellExecuteW(nullptr, L"open", L"steam://open/keyboard", nullptr, nullptr, SW_SHOWNOACTIVATE);
@@ -269,6 +272,14 @@ std::wstring Characters(uint32_t key)
     std::wstring text;
     for (int i = 0; i < n; ++i) if (out[i] >= 32 && out[i] != 127) text += out[i];
     return text;
+}
+
+bool LetterDown()                              // E confirms in the game's menus too
+{
+    if (GetAsyncKeyState(VK_RETURN) & 0x8000) return false;
+    if (held.code >= ' ' && held.code <= 'Z') return true;
+    for (int k = ' '; k <= 'Z'; ++k) if ((k == ' ' || k >= '0') && GetAsyncKeyState(k) & 0x8000) return true;
+    return false;
 }
 
 // The game opens a pop-up beside its row and has no lists long enough to leave the screen there. Ours move up until they fit.
@@ -347,6 +358,11 @@ void OnCategory(Menu m, int32_t row, bool b)
 void OnTick(Menu m, void* geometry, float seconds)
 {
     tick(m, geometry, seconds);
+    if (held.code && !(GetAsyncKeyState(int(held.code)) & 0x8000)) held.code = 0;
+    if (typing.on && m == current) {
+        if (State(m) != 2) StopTyping(m, false);
+        else if (OptionRow(m) != typing.row) { OptionRow(m) = typing.row; RefreshOptions(m); }   // W, S, the arrow keys and the mouse still move the cursor
+    }
     Settle(m);
     if (m != current || pending == Nothing || State(m) != 1) return;
     const auto what = pending;
@@ -376,13 +392,17 @@ void* OnKeyDown(Menu m, void* reply, void* geometry, uint8_t* event)
 {
     if (m != current) return key_down(m, reply, geometry, event);
     const uint8_t before = State(m);
-    const bool cancel = IsKey(event, sites.cancel_key) && !event[0x10], fresh = !event[0x10];
+    const bool cancel = IsKey(event, sites.cancel_key) && !event[0x10];
     const uint32_t code = At<uint32_t>(event, 0x3C);
-    pad_used = !code && !cancel;
+    pad_used = code >= VK_GAMEPAD_A && code <= VK_GAMEPAD_RIGHT_THUMBSTICK_LEFT;
+    const uint64_t now = GetTickCount64();
+    const bool again = code && code == held.code;
+    if (!again) held = {code, now};
     if (typing.on) {
+        if (again && now - held.since < 450) return Swallow(m, reply, geometry, event);
         if (cancel) StopTyping(m, false);
-        else if (code == VK_RETURN || (IsKey(event, sites.pad_accept) && fresh)) { if (fresh) StopTyping(m, true); }
-        else if (code == VK_BACK || IsKey(event, sites.key_back)) {
+        else if (code == VK_RETURN || code == VK_GAMEPAD_A) StopTyping(m, true);
+        else if (code == VK_BACK) {
             typing.fresh = false;
             if (!typing.text.empty()) typing.text.pop_back();
             ShowTyping(m);
@@ -398,9 +418,10 @@ void* OnKeyDown(Menu m, void* reply, void* geometry, uint8_t* event)
         Settle(m);
         return r;
     }
-    const bool x = fresh && (IsKey(event, sites.key_g) || IsKey(event, sites.pad_left)), y = fresh && (IsKey(event, sites.key_r) || IsKey(event, sites.pad_top));
+    const bool x = code == 'G' || code == VK_GAMEPAD_X, y = code == 'R' || code == VK_GAMEPAD_Y;
     if (inside && before == 1 && (cancel || x || y)) {
         if (cancel) pending = LeaveMods;
+        else if (again) {}
         else if (const int row = CategoryRow(m); row >= 0 && size_t(row) < entries.size()) {
             open_entry = entries[size_t(row)].id;
             const std::wstring error = x ? browser->ToggleFavorite(open_entry) : browser->ToggleOn(open_entry);
@@ -419,7 +440,7 @@ void* OnKeyDown(Menu m, void* reply, void* geometry, uint8_t* event)
             return r;
         }
         if (auto* row = At(OptionRow(m)); y && row && row->reset) {
-            Did(row->label + L" reset", row->reset());
+            if (!again) Did(row->label + L" reset", row->reset());
             void* r = Swallow(m, reply, geometry, event);
             Settle(m);
             return r;
@@ -442,7 +463,11 @@ void* OnKeyDown(Menu m, void* reply, void* geometry, uint8_t* event)
 void OnOption(Menu m, int32_t row)
 {
     if (!Open(m)) return option(m, row);
-    if (typing.on) { StopTyping(m, false); return; }
+    if (typing.on) {                           // Enter and a click arrive here, not as a key
+        if (row != typing.row) StopTyping(m, false);
+        else if (GetTickCount64() - typing.since > 250 && !LetterDown()) { StopTyping(m, true); Settle(m); }
+        return;
+    }
     auto* r = At(row);
     if (!r) return;
     switch (r->does) {
@@ -450,7 +475,7 @@ void OnOption(Menu m, int32_t row)
     case ::relink::Row::Pick: return OpenPopup(m, row);
     case ::relink::Row::Press: Did(r->label, r->press()); return;
     case ::relink::Row::Open: levels.push_back({r->submenu, row}); OptionRow(m) = 0; stale = true; return;
-    case ::relink::Row::Type: OptionRow(m) = row; StartTyping(m, row); return;
+    case ::relink::Row::Type: if (GetTickCount64() - typing.since < 250) return; OptionRow(m) = row; StartTyping(m, row); return;
     }
 }
 void OnApply(Menu m, int32_t line)

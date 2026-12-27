@@ -19,7 +19,7 @@ static std::wstring dir;
 static int blocks = 0, cancels = 0;
 static std::wstring title;
 static uint8_t menu[0x600], left_box[0x800], option_box[0x800], left_inner[0x800], left_list[0x800];
-static uint64_t cancel_name = 0x1234, popup_name = 0x5678, pad_left = 0x71, pad_top = 0x72, pad_accept = 0x73;
+static uint64_t cancel_name = 0x1234, popup_name = 0x5678;
 static uint8_t popup[0x200];
 static float& Shift() { return *reinterpret_cast<float*>(popup + 0x94); }
 template <class T> static T& M(size_t o) { return *reinterpret_cast<T*>(menu + o); }
@@ -88,6 +88,7 @@ static void (*volatile ResetF)(uint8_t*) = GReset;
 
 static std::wstring Shown(int i) { OptionInfo* o = Info(); return i >= 0 && i < o->values.num ? o->values.data[i].data : L"-"; }
 static void Press(uint64_t key, uint32_t code = 0) { uint8_t e[0x40]{}; memcpy(e + 0x20, &key, 8); memcpy(e + 0x3C, &code, 4); int r; if (Key(menu, &r, nullptr, e) != &r) Check("the key's reply", false); }
+static void Twice(uint32_t code) { Press(0x90D0, code); Press(0x906D, code); }     // as the game does
 static void Pick(int row) { M<int>(0x3A8) = row; Category(menu, row, false); TickF(menu, nullptr, 0.016f); }
 static std::string File() { std::string s; ReadFile(dir + L"\\Mods\\A\\a.ini", &s, 65536); return s; }
 
@@ -114,7 +115,6 @@ int wmain()
     s.find_widget = at(GFind); s.set_text = at(GSetText); s.title_name = at(&cancel_name); s.cancel_key = at(&cancel_name);
     s.popup_name = at(&popup_name); s.place = at(GPlace);
     s.localise = at(GLocalise); s.free = at(GFree); s.allocator = at(&allocator_pointer);
-    s.pad_left = at(&pad_left); s.pad_top = at(&pad_top); s.pad_accept = at(&pad_accept);
     SetDataFolder(dir + L"\\data");
     Library library;
     library.Start({dir + L"\\Paks", dir + L"\\Mods", {}, dir + L"\\data"}, false);
@@ -154,7 +154,7 @@ int wmain()
     Check("On is on", Shown(call_get(menu, page, 1)) == L"Oui" && Shown(1) == L"Non");
     Option(menu, 1); ApplyF(menu, 1);
     Check("off, in the file", File() == "[S]\nOn=0\nKey=C\nLevel=4\n" && call_get(menu, page, 1) == 1 && M<int>(0x3AC) == 1);
-    Press(pad_top);
+    Twice(VK_GAMEPAD_Y);
     Check("this one setting back to its default", File() == "[S]\nOn=1\nKey=C\nLevel=4\n" && call_get(menu, page, 1) == 0 && menu[0x360] == 2);
     row(2);
     Check("a long list", Info()->values.num == 12 && Info()->value_helps.num == 12 && Shown(call_get(menu, page, 2)) == L"C");
@@ -179,15 +179,15 @@ int wmain()
     // The submenu and typing
     row(4); Option(menu, 4); tick();
     Check("a submenu", title == L"Sub" && M<int>(0x3AC) == 0 && FindPage(M<PageMap>(0x4C8), page)->page.infos.num == 1 && Shown(0) == L"n");
-    Option(menu, 0);
+    Sleep(260); Option(menu, 0);
     Check("typing", Shown(0) == L"n_" && menu[0x360] == 2);
     Press(1, 'A'); Press(2, 'B'); Press(3, VK_BACK); Press(4, '7');
     Check("letters", Shown(0) == L"a7_" || Shown(0) == L"A7_");
     Press(cancel_name);
     Check("cancel leaves it as it was", Shown(0) == L"n" && title == L"Sub" && File().find("Note") == std::string::npos);
-    Option(menu, 0); Press(1, 'Q'); Press(5, VK_RETURN); tick();
+    Sleep(260); Option(menu, 0); Press(1, 'Q'); Press(9, 'Q'); Press(5, VK_RETURN); tick();
     Check("Enter takes it", File().find("Note=") != std::string::npos && (Shown(0) == L"q" || Shown(0) == L"Q"));
-    Option(menu, 0); Press(pad_accept);
+    Sleep(260); Option(menu, 0); Twice(VK_GAMEPAD_A);
     Check("the controller's button too", menu[0x360] == 2 && Shown(0).size() == 1);
     Press(cancel_name); tick();
     Check("back out of the submenu, on its row", title == L"Alpha" && M<int>(0x3AC) == 4 && menu[0x360] == 2);
@@ -195,15 +195,15 @@ int wmain()
     Check("defaults, also in the submenu", game_resets == 1 && File().find("On=1") != std::string::npos && File().find("Key=U") != std::string::npos && File().find("Level=3") != std::string::npos && File().find("Note=n") != std::string::npos);
     Press(cancel_name); tick();
     Check("back in the list, the changed one is marked and a restart offered", menu[0x360] == 1 && ids.num == 5 && label(2) == L"Redémarrage requis" && label(3) == L"Alpha [Redémarrage]" && M<int>(0x3A8) == 3);
-    M<int>(0x3A8) = 4; Press(pad_left); tick();
+    M<int>(0x3A8) = 4; Twice(VK_GAMEPAD_X); tick();
     Check("a favorite goes to the top and stays chosen", label(3) == L"★ B" && M<int>(0x3A8) == 3);
-    M<int>(0x3A8) = 4; Press(pad_top); tick();
+    M<int>(0x3A8) = 4; Twice(VK_GAMEPAD_Y); tick();
     Check("off from the list", std::filesystem::exists(dir + L"\\Mods\\A\\a.mod.dll.off"));
-    Press(pad_top); tick();
+    Twice(VK_GAMEPAD_Y); tick();
     Check("and on", std::filesystem::exists(dir + L"\\Mods\\A\\a.mod.dll"));
     Pick(3);
     Check("the broken one says why", title == L"B" && Info()->help.data && std::wstring(Info()->help.data).find(L"line 1") != std::wstring::npos);
-    Option(menu, 0);
+    Sleep(260); Option(menu, 0);
     Check("and opens nothing", menu[0x360] == 2);
     ResetF(menu);
     Press(cancel_name); tick();

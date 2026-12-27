@@ -5,6 +5,7 @@
 | Description files, INI reading and writing, long lists, the page map | `offline_test` | passed |
 | The menu code against a stand-in for the game's screen | `menu_test` | passed |
 | All patterns, each found once, and every function can be hooked | `offline_test <exe>` on the current Epic EXE and seven Steam versions | passed |
+| Mods on and off, load order, loadouts, search, newer page features | `library_test` | passed |
 | In the running game, 2026-12-25 | Epic version, beside UE4SS 4.0.0, with the zip's files | passed, see below |
 
 ## In the running game
@@ -38,5 +39,22 @@ Epic version, UE4SS 4.0.0, four starts, keyboard and an Xbox type controller mad
 - Four normal closes, no crash
 
 Not tested: a fight with changed settings, a Materia reaching its top level, saving or applying a loadout.
+
+## Version 1.1.0, 2026-12-27
+
+Epic version, UE4SS 4.0.0, the six mods above, four small test archives (one of them broken on purpose) and two test pages. Keyboard and an Xbox type controller made in software.
+
+- The list shows every installed mod. Search ("test": 6 of 14), the "Off" filter, favorites, and turning mods on and off from the list and from a mod's page
+- After a restart an archive that was off was not loaded, a UE4SS mod that was off did not start, and the game's own list of archives in memory had them in the chosen order
+- A broken archive doesn't stop the game and is marked in the list
+- Groups, submenus, a row that depends on another, typed text, resetting one setting, JSON settings files
+- A new loadout with a typed name
+- Restart from the menu, through the Epic launcher
+- Safe Mode after two starts that were ended within seconds
+- The same in a loaded save, with the controller
+
+Found and fixed there: typed letters came twice, E confirmed the text while typing, G and R did nothing in the list, and the restart ended at once because Epic's sign-in is good for one start only.
+
+Not tested in the game: the bug report, removing a loadout or using it after a restart, a plugin turned off, the Steam keyboard, Vortex names, words with accents.
 
 Not tested in any session: Steam, a real controller, another text language than English in the game, INTERmission.

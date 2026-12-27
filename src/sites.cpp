@@ -91,34 +91,4 @@ bool FindSites(Sites* s, std::string* missing)
     for (const auto& d : derived) if (!d.second) *missing += (missing->empty() ? "" : ", ") + std::string(d.first);
     return missing->empty();
 }
-
-// The engine makes each key's name once at start, from a text: lea rcx, [text]; mov [rsp+38], length; ... mov [name], rax
-bool FindKeyNames(Sites* s)
-{
-    const std::pair<const char*, uintptr_t*> wanted[] = {{"G", &s->key_g}, {"R", &s->key_r}, {"BackSpace", &s->key_back}, {"Gamepad_FaceButton_Left", &s->pad_left},
-        {"Gamepad_FaceButton_Top", &s->pad_top}, {"Gamepad_FaceButton_Bottom", &s->pad_accept}};
-    const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(rb::exe + reinterpret_cast<const IMAGE_DOS_HEADER*>(rb::exe)->e_lfanew);
-    const IMAGE_SECTION_HEADER* code = IMAGE_FIRST_SECTION(nt);
-    const uint8_t* p = reinterpret_cast<const uint8_t*>(rb::exe + code->VirtualAddress);
-    const uint8_t* end = p + code->Misc.VirtualSize - 0x120;
-    const uintptr_t low = rb::exe, high = rb::exe + nt->OptionalHeader.SizeOfImage;
-    static const uint8_t rest[] = {0x48, 0x89, 0x4C, 0x24, 0x30, 0x48, 0x8D, 0x54, 0x24, 0x28};
-    size_t left = std::size(wanted);
-    for (p += 7; left && p < end; ++p) {
-        p = static_cast<const uint8_t*>(memchr(p, 0xC7, size_t(end - p)));
-        if (!p) break;
-        if (p[1] != 0x44 || p[2] != 0x24 || p[3] != 0x38 || p[5] || p[6] || p[7] || memcmp(p + 8, rest, sizeof(rest)) || p[-7] != 0x48 || p[-6] != 0x8D || p[-5] != 0x0D) continue;
-        const uintptr_t text = rb::Rel32(reinterpret_cast<uintptr_t>(p) - 4);
-        if (text < low || text + 32 > high) continue;
-        for (const auto& [name, out] : wanted) {
-            if (*out || p[4] != strlen(name) || strcmp(reinterpret_cast<const char*>(text), name)) continue;
-            for (const uint8_t* q = p; q < p + 0x60; ++q) if (q[0] == 0x48 && q[1] == 0x89 && q[2] == 0x05) {
-                const uintptr_t at = rb::Rel32(reinterpret_cast<uintptr_t>(q) + 3);
-                if (at >= low && at + 8 <= high) { *out = at; --left; }
-                break;
-            }
-        }
-    }
-    return !left;
-}
 }  // namespace relink

@@ -169,7 +169,6 @@ static void Exe(const wchar_t* path)
     const bool ok = FindSites(&s, &missing);
     if (!ok) printf("     missing: %s\n", missing.c_str());
     Check("all found", ok);
-    Check("key names", FindKeyNames(&s));
     const uintptr_t mount = FindMount();
     Check("the archive function", mount && rb::Movable(mount));
     const uintptr_t* v = &s.construct;

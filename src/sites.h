@@ -26,11 +26,9 @@ struct Sites {
     uintptr_t place = 0;          // (widget): puts a changed shift (+0x90, +0x94) into effect
     uintptr_t cancel_key = 0;     // the name of the cancel key
     // Names of keys, 0 when they weren't found: then only those shortcuts are missing
-    uintptr_t key_g = 0, key_r = 0, key_back = 0, pad_left = 0, pad_top = 0, pad_accept = 0;
     uintptr_t localise = 0;       // (out, id, language): "$id" to its text
     uintptr_t free = 0;           // (memory)
     uintptr_t allocator = 0;      // the engine's allocator object, once it has been made
 };
-bool FindKeyNames(Sites* sites);                // in the running image; false when one is missing
 bool FindSites(Sites* sites, std::string* missing);
 }  // namespace relink

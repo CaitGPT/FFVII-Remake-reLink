@@ -29,6 +29,8 @@ Plugins and UE4SS mods are started by their loaders from files, so for those a f
 
 State is in `%LOCALAPPDATA%\reFramework\FF7Remake`: settings of mods without a file of their own, and per installation the loadouts and favorites. An empty file `reFramework.portable` beside the game's EXE keeps it in `End\Mods\reLink\Data` instead.
 
+Restart: the game is started once more, and that copy waits, before any game code runs, until the first one has ended. Then it asks Epic or Steam to start the game and ends itself. Epic's sign-in is good for one start only, so the same command line can't be used again.
+
 `starting.txt` counts starts that never got going. It is deleted after a minute or when the game is closed. After two of them, the archives are left out once.
 
 ## Finding the code
