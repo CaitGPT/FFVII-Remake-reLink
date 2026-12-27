@@ -6,6 +6,7 @@
 // game's thread, inside its own calls to the menu.
 #include "menu.h"
 #include "layout.h"
+#include "field.h"
 #include "../third_party/modbase/include/rb.h"
 #include <windows.h>
 #include <shellapi.h>
@@ -46,6 +47,7 @@ Menu current = nullptr;                        // the menu our pages are in
 bool inside = false;                           // the left list shows the mods
 std::vector<uint8_t> main_ids;
 int main_row = 0;
+bool went = false;                             // the menu over the running game goes on to Mods by itself
 enum { Nothing, OpenMods, LeaveMods, Relist } pending = Nothing;
 
 void (*construct)(Menu);
@@ -331,6 +333,7 @@ void OnConstruct(Menu m)
         Append(memory, Labels(m), {MakeString(memory, browser->words->mods)});
     }
     current = m;
+    went = false;
     main_ids.assign(Ids(m).data, Ids(m).data + Ids(m).num);
     main_ids.push_back(uint8_t(first));
     ShowRows(m, main_ids, std::max(0, CategoryRow(m)));
@@ -358,6 +361,8 @@ void OnCategory(Menu m, int32_t row, bool b)
 void OnTick(Menu m, void* geometry, float seconds)
 {
     tick(m, geometry, seconds);
+    FieldTick(m, State(m));
+    if (m == current && !went && FieldMenu(m) && State(m) == 1) { went = true; OnCategory(m, Ids(m).num - 1, true); }
     if (held.code && !(GetAsyncKeyState(int(held.code)) & 0x8000)) held.code = 0;
     if (typing.on && m == current) {
         if (State(m) != 2) StopTyping(m, false);

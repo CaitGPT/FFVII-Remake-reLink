@@ -1,6 +1,7 @@
 // reLink for Remake: the start. Loaded by the starter (d3d9.dll), or by anything else that calls RebirthModStart.
 #include "menu.h"
 #include "mount.h"
+#include "field.h"
 #include "../third_party/modbase/src/internal.h"
 #include "../third_party/modbase/include/rebirth_starter.h"
 #include <atomic>
@@ -40,6 +41,7 @@ void Notice(const std::wstring& text)
 namespace {
 constexpr wchar_t kWaitFor[] = L"RELINK_WAIT_FOR";    // set for the game we start again: the process it has to wait for
 constexpr wchar_t kStore[] = L"RELINK_STORE";          // and what then starts the game
+DWORD main_thread;                             // the game's own: it runs our start
 std::wstring start_mark;                       // counts starts that never got going; gone once this one has
 
 void Started()
@@ -139,6 +141,9 @@ void Run(std::wstring game, relink::Library* library, std::vector<std::wstring> 
         rb::Notice(L"reLink for Remake could not add its Mods entry to Options.\n\nPlease send the file reLink.log from its folder with your report.");
         return;
     }
+    std::string field;
+    if (relink::FindField(&field) && relink::StartField(main_thread)) { browser.quick_key = relink::QuickKey; browser.set_quick_key = relink::SetQuickKey; }
+    else rb::Log("no menu over the running game in this version: %s", field.c_str());
     rb::Log("ready (%llu ms)", GetTickCount64() - t0);
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);
     browser.Look();
@@ -150,6 +155,7 @@ void Run(std::wstring game, relink::Library* library, std::vector<std::wstring> 
 extern "C" __declspec(dllexport) void RebirthModStart(const RebirthStarterInfo* info)
 {
     if (!info || info->size < sizeof(RebirthStarterInfo)) return;
+    main_thread = GetCurrentThreadId();
     WaitForTheOther();
     const std::wstring mod = info->mod_folder, game = info->game_folder;
     rb::log_path = mod + L"\\reLink.log";

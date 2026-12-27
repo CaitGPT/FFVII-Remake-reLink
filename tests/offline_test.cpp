@@ -1,6 +1,7 @@
 // The parts that need no game: manifests, settings files, long lists, the menu's page map; and the patterns on EXEs given as arguments.
 #include "../src/layout.h"
 #include "../src/mount.h"
+#include "../src/field.h"
 #include "../src/settings.h"
 #include "../src/sites.h"
 #include "../src/words.h"
@@ -169,6 +170,9 @@ static void Exe(const wchar_t* path)
     const bool ok = FindSites(&s, &missing);
     if (!ok) printf("     missing: %s\n", missing.c_str());
     Check("all found", ok);
+    std::string field;
+    Check("the menu over the running game", FindField(&field));
+    if (!field.empty()) printf("     missing: %s\n", field.c_str());
     const uintptr_t mount = FindMount();
     Check("the archive function", mount && rb::Movable(mount));
     const uintptr_t* v = &s.construct;

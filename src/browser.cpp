@@ -326,6 +326,15 @@ Screen Browser::ToolScreen()
     b.does = Row::Pick; b.label = W(Say::Report); b.help = W(Say::ReportHelp); b.values = {W(Say::Cancel), W(Say::ReportMake)};
     b.pick = [this](int v) { return v ? Report() : std::wstring(); };
     s.rows.push_back(b);
+    if (quick_key) {
+        Row k;
+        k.does = Row::Pick; k.label = W(Say::Quick); k.help = W(Say::QuickHelp); k.values = {words->off};
+        for (int i = 1; i <= 12; ++i) k.values.push_back(L"F" + std::to_wstring(i));
+        k.current = quick_key();
+        k.pick = [this](int v) { set_quick_key(v); return std::wstring(); };
+        k.reset = [this] { set_quick_key(8); return std::wstring(); };
+        s.rows.push_back(k);
+    }
     if (library.Safe()) s.rows.push_back(Info(W(Say::SafeMode), words->on, W(Say::SafeModeHelp)));
     s.rows.push_back(Info(W(Say::Version), Wide(RELINK_VERSION), L"reLink for Remake " + Wide(RELINK_VERSION) + L". Skyler Wallace, CaitGPT"));
     return s;

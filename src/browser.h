@@ -41,6 +41,8 @@ public:
     bool Pending() const;                                     // something waits for a restart
     const Words* words = &kWords[0];
     std::vector<std::wstring> log;                            // of the last Refresh
+    std::function<int()> quick_key;                    // the key for the menu over the running game; empty when this version of the game has none
+    std::function<void(int)> set_quick_key;
     std::function<void()> restart;
     std::wstring game;                                        // for the report
     bool open_reports = true;                                 // in the player's text editor (off in the tests)
