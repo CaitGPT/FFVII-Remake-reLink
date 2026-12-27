@@ -30,7 +30,7 @@ Archives are never renamed or moved: the game is told not to load them. A plugin
 
 Not in this version: a settings menu over live play (reLink's hold Pause; our quick key opens the main menu instead, so the game is paused), and the parts of reLink made for REBIRTH's files, such as merging Data Objects.
 
-**Mods with a page:** [Combat Shortcuts](https://www.nexusmods.com/finalfantasy7remake/mods/2325) 1.1.0.
+**Mods with a page:** [Combat Shortcuts](https://www.nexusmods.com/finalfantasy7remake/mods/2325), [Hide Field Icons](https://www.nexusmods.com/finalfantasy7remake/mods/2319), [Natural Chatter](https://www.nexusmods.com/finalfantasy7remake/mods/2320) and [OG Summoning Mechanics](https://www.nexusmods.com/finalfantasy7remake/mods/2330), from version 1.1.0.
 
 ## Install
 
