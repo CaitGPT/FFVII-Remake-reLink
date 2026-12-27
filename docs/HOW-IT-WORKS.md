@@ -41,7 +41,7 @@ The functions for this are the game's own script functions, found by their names
 
 ## Pictures
 
-The released game offers scripts no function that reads an image file. It does have the functions they draw with. So Windows reads the PNG on a thread of ours, and the picture is cut into rectangles in which the colour runs evenly between the corners, at most 4 of 255 steps off, down to single pixels where it has to be (`src/pictures.cpp`). Those are drawn once, as triangles, into a render target of the game. An ordinary image widget on the menu's own canvas shows it.
+The released game offers scripts no function that reads an image file. It does have the functions they draw with. So Windows reads the PNG on a thread of ours, and the picture is cut into rectangles in which the colour runs evenly between the corners, at most 4 of 255 steps off, down to single pixels where it has to be (`src/pictures.cpp`). Those are drawn once, as triangles, into a render target of the game. An image widget on the menu's own canvas shows it. Both are the game's own kinds (`EndImage`, `EndCanvasPanel`): an engine `Image` added there while the menu is open is never drawn. This drawing takes red and blue the other way round. The symbols follow the list's own scroll position.
 
 The script functions are called without script code: the arguments lie in memory, with a description for each that the game asks for (`src/native.cpp`). Every one is found by its name and its neighbours' names.
 

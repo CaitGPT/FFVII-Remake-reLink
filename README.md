@@ -47,7 +47,7 @@ To remove it, delete `End\Mods\reLink`. Delete `d3d9.dll` too, unless another of
 
 ## Tested
 
-Epic Games version, 25 and 26 December 2026, with keyboard and with controllers made in software, with and without UE4SS 4.0.0, and with six of our mods together. The code it needs was also found in seven Steam versions of the game's EXE, but it has not been run on Steam. Not tested: a real controller, INTERmission, and the game in a language other than English. Details: [docs/TESTS.md](docs/TESTS.md).
+Epic Games version, 25 to 27 December 2026, with keyboard and with controllers made in software, with and without UE4SS 4.0.0, and with six of our mods together. The code it needs was also found in seven Steam versions of the game's EXE, but it has not been run on Steam. Not tested: a real controller, INTERmission, and the game in a language other than English. Details: [docs/TESTS.md](docs/TESTS.md).
 
 ## Make a page for your mod
 

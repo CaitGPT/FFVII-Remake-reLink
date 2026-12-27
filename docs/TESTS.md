@@ -59,4 +59,23 @@ Found and fixed there: typed letters came twice, E confirmed the text while typi
 
 Not tested in the game: the quick key in a fight, in a cutscene or on a keyboard with another layout, removing a loadout or using it after a restart, a plugin turned off, the Steam keyboard, Vortex names, words with accents.
 
+## Version 1.2.0, 2026-12-27
+
+Epic version, beside UE4SS 4.0.0 and once without it, nine starts. Combat Shortcuts, Hide Field Icons and up to 16 test mods, so up to 23 rows in the list. Keyboard, and an Xbox type controller made in software for a few steps.
+
+- Symbols, a banner and previews: right colours, dimmed behind an open page, in place while the list scrolls. A picture that is missing leaves the place empty
+- One-press On/Off, a row per choice, and a page of choices that is narrowed by typing
+- The other variant of a mod, a folder outside the game (chosen in the window reLink opens) and a new load order were all in effect after Restart Now
+- A mod that needs a missing one is marked Blocked and names it
+- The example plugin: started, told of each change at once, stopped and started from its page
+- Separate Settings: a value changed in a second loadout, the old value back after switching to the first one
+- Last Working Setup brought back mods turned off since, as a new loadout, which was in use after a restart
+- Update notice: shown with a test build that looked at another, public repository. Our own can't be asked while it is private
+- In a loaded save: the quick key, the list, a page; ten openings in a row, 12 to 14 ms each, memory did not grow
+- The zip's files, without UE4SS: list, banner, previews, controller. Three normal closes, no crash
+
+Found and fixed there: no pictures at all, red and blue swapped, symbols that did not dim or stood half a row off, rows drawn outside the frame with more than 15 mods, and a list that stayed scrolled away from the chosen row.
+
+Not tested in the game: the quick key in a fight, in a cutscene or on a keyboard with another layout, removing a loadout, the Steam keyboard, installing with Vortex, words with accents, wide screens.
+
 Not tested in any session: Steam, a real controller, another text language than English in the game, INTERmission.
