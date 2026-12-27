@@ -2,6 +2,9 @@
 #include "../src/layout.h"
 #include "../src/mount.h"
 #include "../src/field.h"
+#include "../src/native.h"
+#include "../src/pictures.h"
+#include "../src/outside.h"
 #include "../src/settings.h"
 #include "../src/sites.h"
 #include "../src/words.h"
@@ -10,6 +13,8 @@
 #include <cstdio>
 #include <filesystem>
 #include <set>
+#include <windows.h>
+#include <objbase.h>
 
 using namespace relink;
 static int failed = 0;
@@ -172,6 +177,8 @@ static void Exe(const wchar_t* path)
     Check("all found", ok);
     std::string field;
     Check("the quick key", FindField(&field));
+    std::string pictures;
+    if (!Check("pictures", FindPictures(&pictures))) printf("     missing: %s\n", pictures.c_str());
     if (!field.empty()) printf("     missing: %s\n", field.c_str());
     const uintptr_t mount = FindMount();
     Check("the archive function", mount && rb::Movable(mount));
@@ -250,9 +257,72 @@ int Together(int n, wchar_t** folders)
     printf(failed ? "%d FAILED\n" : "all passed\n", failed);
     return failed != 0;
 }
+// A function of the game takes its arguments like this
+static void Take(uint8_t* frame, void* to)
+{
+    auto*& p = *reinterpret_cast<uint8_t**>(frame + 0x80);
+    uint8_t* me = p;
+    p = *reinterpret_cast<uint8_t**>(me + 0x28);
+    if (*reinterpret_cast<uint64_t*>(me + 0x38) & 0x100) { Check("no out list", false); return; }
+    uint8_t* from = *reinterpret_cast<uint8_t**>(frame + 0x28) + *reinterpret_cast<int32_t*>(me + 0x44);
+    *reinterpret_cast<uint8_t**>(frame + 0x38) = from;
+    (*reinterpret_cast<void (***)(void*, void*, void*)>(me))[0x57](me, to, from);
+}
+static bool native_ok;
+static void Fake(void* self, void* f, void* result)
+{
+    auto* frame = static_cast<uint8_t*>(f);
+    int a = 0; uint8_t b = 0; float c[2]{}; Array<double> d{}; void* e = nullptr;
+    Take(frame, &a); Take(frame, &b); Take(frame, c); Take(frame, &d); Take(frame, &e);
+    native_ok = a == 7 && b == 9 && c[0] == 1.5f && c[1] == -2 && d.num == 2 && d.data[1] == 4.25 && !e && self == &native_ok;
+    free(d.data);
+    **reinterpret_cast<void***>(frame + 0x38) = self;       // an argument that is given back
+    *static_cast<uint64_t*>(result) = 42;
+}
+static void Pictures()
+{
+    SetNativeMemory([](size_t n) { return malloc(n); });
+    const double two[] = {1, 4.25};
+    struct { float x, y; } point{1.5f, -2};
+    Args a;
+    a.Add(7).Add(uint8_t(9)).Add(point).List(two, 2).Add(static_cast<void*>(nullptr));
+    Check("a call into the game", a.Call(Fake, &native_ok) == 42 && native_ok && a.Get<void*>(4) == &native_ok);
+
+    CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    std::set<std::wstring> symbols;
+    for (const wchar_t* n : {L"combat", L"map", L"qol", L"hud", L"misc", L"camera", L"music", L"voice", L"input", L"mouse", L"save", L"outfits", L"items", L"visuals", L"archive", L"plugin", L"script", L"search", L"restart"}) {
+        const wchar_t* s = Symbol(n);
+        Pixels p;
+        if (s && ReadPng(std::wstring(L"*") + s, &p) && p.width == 48 && p.height == 48) symbols.insert(s);
+    }
+    Check("every symbol is there", symbols.size() == 19 && !Symbol(L"native:U_Icon") && !Symbol(L""));
+    Pixels p;
+    Check("not a picture", !ReadPng(dir + L"\\nothing.png", &p) && !ReadPng(L"*nothing", &p));
+
+    // A soft sky, hard edges and noise: what the patches show has to be what was there
+    p.width = 333; p.height = 160; p.rgba.resize(333 * 160 * 4);
+    for (int y = 0; y < 160; ++y) for (int x = 0; x < 333; ++x) {
+        uint8_t* c = &p.rgba[size_t(y * 333 + x) * 4];
+        c[0] = uint8_t(x / 2); c[1] = uint8_t(y); c[2] = uint8_t(255 - x / 4); c[3] = 255;
+        if ((x - 80) * (x - 80) + (y - 80) * (y - 80) < 1600) c[0] = 240, c[3] = 100;
+        if (x > 250) c[1] = uint8_t((x * 7919 + y * 104729) >> 3);
+    }
+    const auto patches = Patches(p);
+    std::vector<int> seen(333 * 160);
+    for (const Patch& q : patches) for (int j = q.y; j < q.y + q.h; ++j) for (int i = q.x; i < q.x + q.w; ++i) ++seen[size_t(j * 333 + i)];
+    Check("every pixel once", std::all_of(seen.begin(), seen.end(), [](int n) { return n == 1; }));
+    printf("     %zu patches for %d pixels\n", patches.size(), 333 * 160);
+    Check("far fewer patches than pixels", patches.size() < 333 * 160 / 2);
+    int worst = 0;
+    for (const Patch& q : patches) if (q.w * q.h > 1) for (int k = 0; k < 2; ++k) { uint32_t v; memcpy(&v, &p.rgba[size_t((q.y + (k ? q.h - 1 : 0)) * 333 + q.x + (k ? q.w - 1 : 0)) * 4], 4); worst += v != q.colors[k ? 3 : 0]; }
+    Check("its corners are the picture's", !worst);
+
+    Check("versions", Newer(L"v1.10.0", L"1.9.2") && Newer(L"2.0", L"1.9.9") && !Newer(L"1.2.0", L"1.2.0") && !Newer(L"1.1.9", L"1.2.0") && !Newer(L"soon", L"1.2.0") && !Newer(L"", L"1.2.0"));
+}
 int wmain(int n, wchar_t** args)
 {
     SetPriorityClass(GetCurrentProcess(), IDLE_PRIORITY_CLASS);
+    if (n == 3 && std::wstring(args[1]) == L"--latest") { printf("%s\n", Utf8(Latest(args[2])).c_str()); return 0; }   // asks GitHub
     if (n == 2 && std::wstring(args[1]).ends_with(L".json")) {      // check one manifest, for authors
         std::string bytes;
         const std::wstring path = args[1];
@@ -272,7 +342,7 @@ int wmain(int n, wchar_t** args)
         std::filesystem::remove_all(dir, ignored);
         return bad;
     }
-    Manifests(); Files(); Maps(); Lists(); EmptyText();
+    Manifests(); Files(); Maps(); Lists(); EmptyText(); Pictures();
     for (int i = 1; i < n; ++i) { printf("%ls\n", args[i]); Exe(args[i]); }
     std::error_code ignored;
     std::filesystem::remove_all(dir, ignored);

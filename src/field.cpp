@@ -1,8 +1,6 @@
 // The quick key: from the field straight to the Mods list, in the game's own menu.
-// The game's script functions are called by name: its tables pair each name with the function that reads the arguments from script
-// code, so we hand it a few bytes of that. Nothing here is tied to one version of the EXE.
 #include "field.h"
-#include "layout.h"
+#include "native.h"
 #include "settings.h"
 #include "../third_party/modbase/src/internal.h"
 #include <windows.h>
@@ -15,23 +13,15 @@ namespace relink {
 namespace {
 template <class T> T& At(void* o, size_t offset) { return *reinterpret_cast<T*>(static_cast<uint8_t*>(o) + offset); }
 template <class F, class... A> auto Call(uintptr_t f, A... a) { return reinterpret_cast<F>(f)(a...); }
-using Native = void (*)(void* self, void* frame, void* result);
-struct Wanted { const char *name, *before, *after; Native code; };     // the names beside it in the table: they tell the classes apart
 enum { kName, kCanAct, kPauseClosed };
-Wanted code[] = {
-    {"Conv_StringToName", "Conv_StringToInt", "Conv_StringToRotator"},
-    {"IsEnableFieldControler", "GetEndTargetPointTransform", "IsEnableFieldFullScreenMainMenu"}, {"IsPauseMenuClosed", "IsMessageWindowClosed", "IsSubtitleClosed"}};
-uintptr_t objects, object_count;               // the engine's table of objects: 24 bytes each
+std::vector<Wanted> code = {
+    {"Conv_StringToInt *Conv_StringToName Conv_StringToRotator"},
+    {"GetEndTargetPointTransform *IsEnableFieldControler IsEnableFieldFullScreenMainMenu"}, {"IsMessageWindowClosed *IsPauseMenuClosed IsSubtitleClosed"}};
 
 // Script code for a call
 struct Script {
     std::vector<uint8_t> bytes;
-    template <class T> Script& Raw(uint8_t op, T value) { bytes.push_back(op); const auto* p = reinterpret_cast<const uint8_t*>(&value); bytes.insert(bytes.end(), p, p + sizeof(T)); return *this; }
-    Script& Object(void* o) { return Raw(0x20, o); }
-    Script& Int(int32_t v) { return Raw(0x1D, v); }
-    Script& Byte(uint8_t v) { return Raw(0x24, v); }
     Script& False() { bytes.push_back(0x28); return *this; }
-    Script& Text(const char* s) { bytes.push_back(0x1F); bytes.insert(bytes.end(), s, s + strlen(s) + 1); return *this; }
 };
 uint64_t Run(int which, void* self, Script script = {})
 {
@@ -43,46 +33,19 @@ uint64_t Run(int which, void* self, Script script = {})
     return At<uint64_t>(result, 0);
 }
 
-bool ReadsFrame(uintptr_t f)                   // the table with the functions, not the one with what describes them: these read the script code
-{
-    const auto* p = reinterpret_cast<const uint8_t*>(f);
-    for (int i = 0; i < 0x50; ++i) {
-        if (p[i] == 0xCC && p[i + 1] == 0xCC) return false;
-        if ((p[i] & 0xF8) == 0x48 && (p[i + 1] == 0x8B || p[i + 1] == 0x83 || p[i + 1] == 0x39) && (p[i + 2] & 0xC0) == 0x40 && p[i + 3] == 0x20 && (p[i + 2] & 7) != 4 && (p[i + 2] & 7) != 5) return true;
-    }
-    return false;
-}
-
-// The newest object of a class, by the number in its name; the class's default object doesn't count
-struct Found { void* object = nullptr; int number = -1; };
-Found Newest(uint64_t class_name)
-{
-    Found f;
-    const auto* table = *reinterpret_cast<uint8_t* const*>(objects);
-    const int count = *reinterpret_cast<const int*>(object_count);
-    for (int i = 0; table && i < count; ++i) {
-        void* o = *reinterpret_cast<void* const*>(table + size_t(i) * 24);
-        if (!o || At<uint32_t>(o, 8) & 0x10) continue;
-        void* c = At<void*>(o, 0x10);
-        if (c && At<uint64_t>(c, 0x18) == class_name && At<int>(o, 0x1C) > f.number) f = {o, At<int>(o, 0x1C)};
-    }
-    return f;
-}
-uint64_t Name(const char* text) { return Run(kName, nullptr, Script().Text(text)); }
+uint64_t Name(const char* text) { return MakeName(code[kName].code, text); }
 // The left list of a page. Its rows' number is at +0x7F0, as in the Options screen
 void* List(void* page)
 {
     static const uint64_t list = Name("EndVirtualScrollBox"), left = Name("LeftMenu_ScrollBox");
-    const auto* table = *reinterpret_cast<uint8_t* const*>(objects);
-    const int count = *reinterpret_cast<const int*>(object_count);
-    for (int i = 0; table && page && i < count; ++i) {
-        void* o = *reinterpret_cast<void* const*>(table + size_t(i) * 24);
-        if (!o || At<uint64_t>(o, 0x18) != left) continue;
-        void* c = At<void*>(o, 0x10);
-        if (!c || At<uint64_t>(c, 0x18) != list) continue;
-        for (void* outer = o; outer; outer = At<void*>(outer, 0x20)) if (outer == page) return o;
-    }
-    return nullptr;
+    void* found = nullptr;
+    if (page) EachObject([&](void* o) {
+        void* c = At<uint64_t>(o, 0x18) == left ? At<void*>(o, 0x10) : nullptr;
+        if (!c || At<uint64_t>(c, 0x18) != list) return false;
+        for (void* outer = o; outer && !found; outer = At<void*>(outer, 0x20)) if (outer == page) found = o;
+        return found != nullptr;
+    });
+    return found;
 }
 uintptr_t select;                              // (list, user, row, bool, bool, null)
 bool Select(void* page, bool last)
@@ -167,18 +130,18 @@ void Walk(uint64_t now)
     }
     // Should a page be late, the row we chose is still System: one confirm more only opens it
     switch (way) {
-    case MainMenu: if (now - step_at > 800) { tries = 0; Go(Select(Newest(page_class[0]).object, true) ? ToSystem : Nowhere); } break;
+    case MainMenu: if (now - step_at > 800) { tries = 0; Go(Select(NewestObject(page_class[0]).at, true) ? ToSystem : Nowhere); } break;
     case ToSystem: if (now - step_at > 200) { ++tries; Press(kEnter); Go(System); } break;
     case System:                               // the game misses a confirm now and then: again, until the page is there
         if (now - step_at < 700) break;
-        if (Select(Newest(page_class[1]).object, false)) { tries = 0; Go(ToOptions); }
+        if (Select(NewestObject(page_class[1]).at, false)) { tries = 0; Go(ToOptions); }
         else if (tries < 4) Go(ToSystem);
         else { rb::Log("quick key: System did not open"); way = Nowhere; }
         break;
     case ToOptions: if (now - step_at > 200) { ++tries; Press(kEnter); Go(Options); } break;
     case Options:
         if (now - step_at < 1200) break;
-        if (tries < 3 && Select(Newest(page_class[1]).object, false)) Go(ToOptions);
+        if (tries < 3 && Select(NewestObject(page_class[1]).at, false)) Go(ToOptions);
         else { rb::Log("quick key: Options did not open"); way = Nowhere; }
         break;
     default: break;
@@ -233,33 +196,8 @@ void** PeekSlot()
 void (*first_frame)();
 bool FindField(std::string* missing)
 {
-    const auto no = [&](const std::string& what) { *missing += (missing->empty() ? "" : ", ") + what; };
-    // A weak pointer is looked up: cmp index, [count]; jge; index * 3; mov rax, [objects]; lea r8, [rax + rcx * 8]; test. Many places do it, with the same table
-    const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(rb::exe + reinterpret_cast<const IMAGE_DOS_HEADER*>(rb::exe)->e_lfanew);
-    const IMAGE_SECTION_HEADER* text = IMAGE_FIRST_SECTION(nt);
-    const auto* p = reinterpret_cast<const uint8_t*>(rb::exe + text->VirtualAddress);
-    static const uint8_t middle[] = {0x48, 0x8D, 0x0C, 0x40, 0x48, 0x8B, 0x05}, after[] = {0x4C, 0x8D, 0x04, 0xC8, 0x4D, 0x85, 0xC0};
-    for (size_t i = 0; i + 40 < text->Misc.VirtualSize && !objects; ++i)
-        if (p[i] == 0x3B && p[i + 1] == 0x05 && p[i + 6] == 0x7D && !memcmp(p + i + 8, middle, 7) && !memcmp(p + i + 19, after, 7)) {
-            object_count = rb::Rel32(uintptr_t(p + i + 2));
-            objects = rb::Rel32(uintptr_t(p + i + 15));
-        }
-    if (!objects || object_count <= objects || object_count - objects > 0x20) no("objects");
-    const IMAGE_SECTION_HEADER* s = IMAGE_FIRST_SECTION(nt);
-    const uintptr_t low = rb::exe + text->VirtualAddress + text->Misc.VirtualSize, high = rb::exe + nt->OptionalHeader.SizeOfImage - 64;
-    const auto is = [&](uintptr_t at, const char* name) { return at >= low && at < high && !strcmp(reinterpret_cast<const char*>(at), name); };
-    for (Wanted& w : code) w.code = nullptr;
-    for (int i = 0; i < nt->FileHeader.NumberOfSections; ++i) {
-        if (memcmp(s[i].Name, ".rdata", 6) && memcmp(s[i].Name, ".data", 5)) continue;
-        const auto* q = reinterpret_cast<const uintptr_t*>(rb::exe + s[i].VirtualAddress);
-        for (size_t k = 2; k + 4 < s[i].Misc.VirtualSize / 8; ++k) {
-            if (q[k] < low || q[k] >= high || q[k - 2] < low || q[k - 2] >= high || q[k + 2] < low || q[k + 2] >= high || q[k + 1] >= low || q[k + 1] < rb::exe) continue;
-            for (Wanted& w : code)
-                if (!w.code && is(q[k], w.name) && is(q[k - 2], w.before) && is(q[k + 2], w.after) && ReadsFrame(q[k + 1])) w.code = reinterpret_cast<Native>(q[k + 1]);
-        }
-    }
-    for (const Wanted& w : code) if (!w.code) no(w.name);
-    if (!PeekSlot()) no("PeekMessageW");
+    FindNatives({&code}, missing);
+    if (!PeekSlot()) *missing += (missing->empty() ? "" : ", ") + std::string("PeekMessageW");
     return usable = missing->empty();
 }
 bool StartField(uint32_t thread, uintptr_t select_row)

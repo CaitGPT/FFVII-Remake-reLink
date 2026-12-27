@@ -1,5 +1,6 @@
 // The mod library, the page builder and the newer page features, on folders made for the test.
 #include "../src/browser.h"
+#include "../src/plugins.h"
 #include "../third_party/modbase/src/internal.h"
 #include <windows.h>
 #include <cstdarg>
@@ -151,6 +152,46 @@ static void More()
     dir = base;
 }
 
+// The example plugin, really loaded
+static void Plugins()
+{
+    const std::wstring base = dir;
+    dir += L"\\plugins";
+    wchar_t me[MAX_PATH];
+    GetModuleFileNameW(nullptr, me, MAX_PATH);
+    const std::filesystem::path built = std::filesystem::path(me).parent_path() / L"reFrameworkPlugin.dll";
+    Put(L"\\Mods\\Live\\note.txt", "x"); Put(L"\\Mods\\Bad\\reFrameworkPlugin.dll", "not a DLL"); Put(L"\\Mods\\Other\\Other.txt", "x");
+    std::error_code e;
+    std::filesystem::copy_file(built, dir + L"\\Mods\\Live\\reFrameworkPlugin.dll", e);
+    std::filesystem::copy_file(ROOT L"/examples/LivePlugin/reFramework.json", dir + L"\\Mods\\Live\\reFramework.json", e);
+    std::filesystem::copy_file(built, dir + L"\\Mods\\Other\\other.dll", e);
+    Put(L"\\Mods\\Bad\\reFramework.json", R"({"id":"bad","name":"Bad","management":{"type":"native"}})");
+    Put(L"\\Mods\\Needy\\reFrameworkPlugin.dll", "x");
+    Put(L"\\Mods\\Needy\\reFramework.json", R"({"id":"needy","name":"Needy","management":{"type":"native","order":9,"requires":["bad"]}})");
+    Put(L"\\Mods\\Other\\reFramework.json", R"({"id":"other","name":"Other","management":{"type":"native","binary":"other.dll","adapter":"loadLibrary"}})");
+    const Places where{dir + L"\\Paks", dir + L"\\Mods", {}, dir + L"\\data"};
+    static Library l;                                          // the plugins' side keeps pointers to both
+    l.Start(where, false);
+    static Browser b(l, {where.mods});
+    b.Look(where); b.Refresh();
+    StartPlugins(l, b, dir.c_str(), true);
+    Check("the early one only", GetModuleHandleW(L"other.dll") && Get(L"\\Mods\\Live\\LivePlugin.log") == "(none)");
+    StartPlugins(l, b, dir.c_str(), false);
+    const auto log = [] { std::string s = Get(L"\\Mods\\Live\\LivePlugin.log"); std::erase(s, '\r'); if (s.starts_with("\xEF\xBB\xBF")) s.erase(0, 3); return s; };
+    Check("started with its settings", log() == "started\nGreeting = 1\nSize = 5\nMode = \"Calm\"\n");
+    Check("a broken one is reported, and the one that needs it", l.Failed(L"mod:bad") && l.Failed(L"mod:needy") && !l.Failed(L"mod:live"));
+    Screen s = b.Show(L"mod:live", L"");
+    Do(Named(s, L"Greeting")->press ? Named(s, L"Greeting")->press : s.rows[1].press);
+    Check("told about a change", log().ends_with("Greeting = 0\n"));
+    Check("switched off", Do([] { return b.ToggleOn(L"mod:live"); }) && log().ends_with("stopped\n"));
+    s = b.Show(L"mod:live", L"");
+    const std::string before = log();
+    s.rows[1].press();
+    Check("not told while it is off", log() == before);
+    Check("and on again", Do([] { return b.ToggleOn(L"mod:live"); }) && log() == before + "started\nGreeting = 1\nSize = 5\nMode = \"Calm\"\n");
+    dir = base;
+}
+
 int wmain()
 {
     SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS);
@@ -295,6 +336,7 @@ int wmain()
     b.Show(L"page:deep", L"X").reset_all();
     Check("reset stays in the submenu", b.Show(L"page:deep", L"X/Y").rows[0].current == 0 && b.Show(L"page:deep", L"").rows[0].current == 1);
     More();
+    Plugins();
     for (const Words& w : kWords) for (size_t i = 0; i < size_t(Say::Count); ++i) if (!w.say[i] || !*w.say[i]) Check("every word is there", false);
     std::error_code ignored;
     std::filesystem::remove_all(dir, ignored);

@@ -1,0 +1,14 @@
+{
+  "id": "example.live-plugin",
+  "name": "Live Plugin",
+  "version": "1.0",
+  "author": "reLink",
+  "icon": "plugin",
+  "description": "Writes every change into LivePlugin.log.",
+  "management": { "type": "native", "hot": true },
+  "settings": [
+    { "id": "Greeting", "label": "Greeting", "control": "checkbox", "default": true, "apply": "live" },
+    { "id": "Size", "label": "Size", "control": "slider", "min": 0, "max": 10, "step": 1, "default": 5, "apply": "live" },
+    { "id": "Mode", "label": "Mode", "control": "radio", "choices": ["Calm", "Loud"], "default": "Calm", "apply": "live" }
+  ]
+}

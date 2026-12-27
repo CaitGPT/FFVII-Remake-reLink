@@ -7,6 +7,8 @@
 #include "menu.h"
 #include "layout.h"
 #include "field.h"
+#include "native.h"
+#include "pictures.h"
 #include "../third_party/modbase/include/rb.h"
 #include <windows.h>
 #include <shellapi.h>
@@ -322,6 +324,7 @@ void OnConstruct(Menu m)
     if (!first) first = Labels(m).num;
     if (first > 120) return;
     browser->words = &WordsFor(GameText(L"$menu_options_0001_0006"));
+    PicturesFor(m, FindPage(Pages(m), uint8_t(first)) != nullptr);
     // The game makes a new menu on each visit. In one it uses again, our rows of the last time are still there: those are filled anew.
     entries.clear();
     while (FindPage(Pages(m), uint8_t(first + 1 + int(entries.size())))) entries.emplace_back();
@@ -356,6 +359,20 @@ void OnCategory(Menu m, int32_t row, bool b)
     category(m, row, b);
     if (Open(m)) Title(m, screen.title);
 }
+// The symbols of the rows that can be seen, and the picture of the row the player is on
+int FirstVisible(Menu) { return 0; }
+void Pictures(Menu m)
+{
+    Shown s;
+    if (inside) {
+        s.dim = State(m) != 1;
+        const int top = FirstVisible(m);
+        for (int i = top; i >= 0 && i < top + 15 && size_t(i) < entries.size(); ++i) { const wchar_t* symbol = Symbol(entries[size_t(i)].icon); s.icons.push_back(symbol ? symbol : L"sliders"); }
+        if (!s.dim) { const int r = CategoryRow(m); if (r >= 0 && size_t(r) < entries.size()) s.picture = entries[size_t(r)].picture; }
+        else { const auto* r = At(OptionRow(m)); s.picture = r && !r->picture.empty() ? r->picture : screen.picture; }
+    }
+    ShowPictures(m, s);
+}
 void OnTick(Menu m, void* geometry, float seconds)
 {
     tick(m, geometry, seconds);
@@ -368,6 +385,7 @@ void OnTick(Menu m, void* geometry, float seconds)
     if (m == current && browser->chosen_folder && State(m) != 4)
         if (const std::wstring path = browser->chosen_folder(); !path.empty()) Did(path, browser->AddFolder(path));
     Settle(m);
+    if (m == current) Pictures(m);
     if (m != current || pending == Nothing || State(m) != 1) return;
     const auto what = pending;
     pending = Nothing;
@@ -536,6 +554,8 @@ bool StartMenu(const Sites& found, Browser& mods)
 {
     sites = found;
     browser = &mods;
+    SetNativeMemory(Alloc);
+    if (std::string missing; !FindPictures(&missing)) rb::Log("no pictures in this version: %s", missing.c_str());
     // The one that adds our pages goes last: without it the others only pass calls on
     return rb::Hook("Get", sites.get, OnGet, &get) && rb::Hook("Set", sites.set, OnSet, &set) && rb::Hook("Reset", sites.reset, OnReset, &reset) &&
            rb::Hook("Apply", sites.apply, OnApply, &apply) && rb::Hook("Option", sites.option, OnOption, &option) &&
