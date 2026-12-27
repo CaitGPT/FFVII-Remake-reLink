@@ -52,9 +52,11 @@ Epic version, UE4SS 4.0.0, the six mods above, four small test archives (one of 
 - Restart from the menu, through the Epic launcher
 - Safe Mode after two starts that were ended within seconds
 - The same in a loaded save, with the controller
+- Quick key in the field: F8 went straight to the list and Esc back to the game, 4 of 4 times in one session; both sticks of the controller 2 of 2. With F7 chosen, F8 did nothing and F7 worked. On the title screen it does nothing
+- Bug report: written and opened
 
-Found and fixed there: typed letters came twice, E confirmed the text while typing, G and R did nothing in the list, and the restart ended at once because Epic's sign-in is good for one start only.
+Found and fixed there: typed letters came twice, E confirmed the text while typing, G and R did nothing in the list, the restart ended at once because Epic's sign-in is good for one start only, and the quick key left Enter pressed, so that the player's first Enter was lost.
 
-Not tested in the game: the bug report, removing a loadout or using it after a restart, a plugin turned off, the Steam keyboard, Vortex names, words with accents.
+Not tested in the game: the quick key in a fight, in a cutscene or on a keyboard with another layout, removing a loadout or using it after a restart, a plugin turned off, the Steam keyboard, Vortex names, words with accents.
 
 Not tested in any session: Steam, a real controller, another text language than English in the game, INTERmission.

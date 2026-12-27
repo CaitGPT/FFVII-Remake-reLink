@@ -33,6 +33,12 @@ Restart: the game is started once more, and that copy waits, before any game cod
 
 `starting.txt` counts starts that never got going. It is deleted after a minute or when the game is closed. After two of them, the archives are left out once.
 
+## The quick key
+
+The game sends menu keys only to pages it opened itself, so the quick key opens the real menu. It looks at the keys once a frame, when the game asks Windows for messages, on the game's own thread. If the player can act in the field and no menu is open, it presses M, chooses the rows System and Options in the game's lists, and presses Enter for each; then it opens Mods. It stops if the game's window loses the focus or a page doesn't come.
+
+The functions for this are the game's own script functions, found by their names and the names beside them (`src/field.cpp`). If one is missing in some version, only the quick key is left out.
+
 ## Finding the code
 
 There are no addresses in the source. Eleven byte patterns are searched in the EXE file on disk when the game starts, on a thread of our own; each must match exactly once. The rest is read from the code they find. The patterns include the offsets of the menu's fields, so a version of the game with another layout doesn't match, and then nothing is changed and a message says so.
@@ -46,4 +52,6 @@ The starter is a small `d3d9.dll` beside the game's EXE, shared with our other m
 ## Dead ends
 
 - A widget of our own: it would have to copy fonts, animations, sounds and controller handling that the data path gives for free.
+- The list over live play: an Options screen we make ourselves shows in the field, but gets no menu keys.
+- Opening the main menu with the game's `ShowPauseMenu`: such a menu hangs half closed after Cancel. Opened with M, it closes as usual.
 - A new row type for text entry: the game has none in this screen. We show the typed text as the value of an ordinary row.

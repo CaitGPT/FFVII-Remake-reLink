@@ -142,8 +142,8 @@ void Run(std::wstring game, relink::Library* library, std::vector<std::wstring> 
         return;
     }
     std::string field;
-    if (relink::FindField(&field) && relink::StartField(main_thread)) { browser.quick_key = relink::QuickKey; browser.set_quick_key = relink::SetQuickKey; }
-    else rb::Log("no menu over the running game in this version: %s", field.c_str());
+    if (relink::FindField(&field) && relink::StartField(main_thread, sites.select)) { browser.quick_key = relink::QuickKey; browser.set_quick_key = relink::SetQuickKey; }
+    else rb::Log("no quick key in this version: %s", field.c_str());
     rb::Log("ready (%llu ms)", GetTickCount64() - t0);
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);
     browser.Look();

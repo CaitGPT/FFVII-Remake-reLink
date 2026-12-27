@@ -171,7 +171,7 @@ static void Exe(const wchar_t* path)
     if (!ok) printf("     missing: %s\n", missing.c_str());
     Check("all found", ok);
     std::string field;
-    Check("the menu over the running game", FindField(&field));
+    Check("the quick key", FindField(&field));
     if (!field.empty()) printf("     missing: %s\n", field.c_str());
     const uintptr_t mount = FindMount();
     Check("the archive function", mount && rb::Movable(mount));

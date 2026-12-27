@@ -17,11 +17,12 @@ This is the Remake counterpart of [reLink](https://github.com/SkylerWallace/reLi
 - **Loadouts** keep several sets of mods and their order.
 - **Restart Needed** appears while a change waits for a restart, and can restart the game.
 - **Bug Report** writes a text file about your mods. Nothing is sent.
+- **Quick key:** hold F8 in the field, or both sticks of an Xbox type controller, to go straight to the list. Another key, or none, can be chosen under reLink. It opens the main menu with M, so it doesn't work if you gave the menu another key.
 - If the game fails to start twice in a row, the archives are left out once, so that you can turn off the one that broke it.
 
 Archives are never renamed or moved: the game is told not to load them. A plugin that is off is renamed to `.mod.dll.off`; for a UE4SS mod it is `enabled.txt`, or its line in `mods.txt`.
 
-Not in this version: the settings menu over the running game (hold Pause), and the parts of reLink made for REBIRTH's files, such as merging Data Objects.
+Not in this version: a settings menu over live play (reLink's hold Pause; our quick key opens the main menu instead, so the game is paused), icons, banners and previews, a notice about new versions, and the parts of reLink made for REBIRTH's files, such as merging Data Objects.
 
 **Mods with a page:** [Combat Shortcuts](https://www.nexusmods.com/finalfantasy7remake/mods/2325) 1.1.0.
 
