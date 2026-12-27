@@ -39,6 +39,16 @@ The game sends menu keys only to pages it opened itself, so the quick key opens 
 
 The functions for this are the game's own script functions, found by their names and the names beside them (`src/field.cpp`). If one is missing in some version, only the quick key is left out.
 
+## Pictures
+
+The released game offers scripts no function that reads an image file. It does have the functions they draw with. So Windows reads the PNG on a thread of ours, and the picture is cut into rectangles in which the colour runs evenly between the corners, at most 4 of 255 steps off, down to single pixels where it has to be (`src/pictures.cpp`). Those are drawn once, as triangles, into a render target of the game. An ordinary image widget on the menu's own canvas shows it.
+
+The script functions are called without script code: the arguments lie in memory, with a description for each that the game asks for (`src/native.cpp`). Every one is found by its name and its neighbours' names.
+
+## Plugins and folders
+
+Archives of a package or of a folder outside the game are mounted right after the game's first own one, through the same function. Plugins start in the order of their packages, what is needed first: early ones before the game's own code, the others at its first frame.
+
 ## Finding the code
 
 There are no addresses in the source. Eleven byte patterns are searched in the EXE file on disk when the game starts, on a thread of our own; each must match exactly once. The rest is read from the code they find. The patterns include the offsets of the menu's fields, so a version of the game with another layout doesn't match, and then nothing is changed and a message says so.
@@ -51,6 +61,7 @@ The starter is a small `d3d9.dll` beside the game's EXE, shared with our other m
 
 ## Dead ends
 
+- `ImportFileAsTexture2D` for the pictures: that function is not in the game.
 - A widget of our own: it would have to copy fonts, animations, sounds and controller handling that the data path gives for free.
 - The list over live play: an Options screen we make ourselves shows in the field, but gets no menu keys.
 - Opening the main menu with the game's `ShowPauseMenu`: such a menu hangs half closed after Cancel. Opened with M, it closes as usual.

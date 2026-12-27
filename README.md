@@ -18,11 +18,17 @@ This is the Remake counterpart of [reLink](https://github.com/SkylerWallace/reLi
 - **Restart Needed** appears while a change waits for a restart, and can restart the game.
 - **Bug Report** writes a text file about your mods. Nothing is sent.
 - **Quick key:** hold F8 in the field, or both sticks of an Xbox type controller, to go straight to the list. Another key, or none, can be chosen under reLink. It opens the main menu with M, so it doesn't work if you gave the menu another key.
+- **Pictures:** symbols in the list, and a mod's banner or a setting's preview at the top right.
+- **Separate Settings:** a loadout can keep the mods' settings of its own.
+- **Last Working Setup** brings back the mods and their order as they were when the game last ran for a minute.
+- **Mod Folders** adds folders outside the game; reLink loads the archives and plugins in them.
+- **Check for Updates** looks on GitHub for a newer reLink, once per start. It is off until you turn it on; nothing is downloaded.
+- Mods can come in variants, need other mods, or not go with some. What is missing is said on the mod's page.
 - If the game fails to start twice in a row, the archives are left out once, so that you can turn off the one that broke it.
 
 Archives are never renamed or moved: the game is told not to load them. A plugin that is off is renamed to `.mod.dll.off`; for a UE4SS mod it is `enabled.txt`, or its line in `mods.txt`.
 
-Not in this version: a settings menu over live play (reLink's hold Pause; our quick key opens the main menu instead, so the game is paused), icons, banners and previews, a notice about new versions, and the parts of reLink made for REBIRTH's files, such as merging Data Objects.
+Not in this version: a settings menu over live play (reLink's hold Pause; our quick key opens the main menu instead, so the game is paused), and the parts of reLink made for REBIRTH's files, such as merging Data Objects.
 
 **Mods with a page:** [Combat Shortcuts](https://www.nexusmods.com/finalfantasy7remake/mods/2325) 1.1.0.
 
@@ -45,7 +51,7 @@ Epic Games version, 25 and 26 December 2026, with keyboard and with controllers 
 
 ## Make a page for your mod
 
-[docs/AUTHOR-GUIDE.md](docs/AUTHOR-GUIDE.md): one JSON file, no code.
+[docs/AUTHOR-GUIDE.md](docs/AUTHOR-GUIDE.md): one JSON file, no code. Plugins can also be told about changes: [sdk](sdk), [example](examples/LivePlugin).
 
 ## More
 

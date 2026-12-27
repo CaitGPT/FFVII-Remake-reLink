@@ -78,6 +78,50 @@ Mode=Normal
 - The labels are shown as you wrote them. This mod's own words follow the game's language.
 - A mistake in the file never stops the game: your page then shows what is wrong and in which line. `offline_test.exe reFramework.json` (from a build) checks a file without the game. `offline_test.exe --mods <a Mods folder>` checks all mods in it together, and tries every value on a copy of their INI files.
 
+## Pictures
+
+| Field | Where it shows |
+| --- | --- |
+| `"icon": "camera"` | before the mod's name in the list |
+| `"banner": true` | `banner.png` beside `reFramework.json`: at the top right, on the mod's row and on its page |
+| `"preview": "big.png"` on a setting | in the banner's place while the player is on that row |
+
+- PNG, 512 KB at most. Skyler's sizes fit: 512 x 160, 1024 x 320, or a square from 64 to 512. Larger ones are made smaller.
+- Icon names are the ones of reLink for REBIRTH (`gameplay`, `combat`, `travel`, `fixes`, `ui`, `system`, `camera`, `music`, `voice`, `input`, `save`, `outfits`, `items`, `graphics` and so on); several share a symbol. The symbols are our own drawings.
+- Pictures are drawn once from evenly coloured patches, so a photo with much grain takes a moment longer than a flat drawing.
+
+## Other looks for a setting
+
+`"control"`: `"checkbox"` (On/Off switched with one press), `"radio"` (every choice is a row), `"search"` (the choices on a page of their own that can be narrowed by typing), `"switch"` and `"slider"` (the usual rows), `"text"` and `"number"`.
+
+## Packages: archives and plugins with a page
+
+`"management"` tells reLink how your mod is started. A package needs no `settings`.
+
+```json
+{ "id": "you.hair", "name": "Hair", "management": { "type": "archive", "variants": ["short", "long"], "order": 5 } }
+```
+
+| Field | Meaning |
+| --- | --- |
+| `type` | `"archive"`: the `.pak` files in `Packages\` are loaded. `"native"`: a DLL is started |
+| `variants` | archives only: 2 to 6 names, each a folder in `Packages\`. The player picks one on the page, from the next start |
+| `order` | 0 to 9, later wins; 5 when it isn't there. The player's own load order comes after it |
+| `requires`, `conflicts` | ids of other mods. A mod whose needs aren't met, or that doesn't go with another one that is on, is left out, and its page says why |
+| `versions` | `{ "other.id": "1.2" }`: the exact version that a mod in `requires` must have |
+| `binary` | native only: the DLL's name, `reFrameworkPlugin.dll` when it isn't there |
+| `hot` | native only: can be turned on and off while the game runs |
+| `phase` | native only: a name that begins with `pre` starts it before the game's own code, otherwise it starts at the first frame |
+| `adapter` | `"loadLibrary"` for a DLL that has no `RF_Start`: it is only loaded, early |
+
+For an archive in `~mods` without a folder of its own, put `<archive's name>.reFramework.json` beside it, with `name`, `author`, `version`, `icon` and `description`.
+
+## Plugins that ask for settings
+
+A plugin exports `RF_Start` and `RF_Stop` and gets a table with `read`, `subscribe` and `unsubscribe`: no INI to watch, and a call for every change. The headers are SkylerWallace's, in [sdk](../sdk). [examples/LivePlugin](../examples/LivePlugin) is a complete one. Other DLLs, such as a `.mod.dll`, find the same table through `RF_GetAPI`, exported by `reLink.mod.dll`.
+
+Everything is called on the game's own thread. `RF_Stop` must take back every subscription. The DLL stays in memory after it.
+
 ## Differences from reLink for REBIRTH
 
-The pages work the same way. `icon`, `banner` and `preview` are accepted and ignored, and `checkbox`, `switch`, `radio`, `search` and `slider` look like the usual rows. Of `management`, only its presence counts: a package with it needs no settings. There is no SDK, no managed plugin (`RF_Start`, `loadLibrary`), and no archive variants.
+The same file works in both. These parts belong to REBIRTH's engine and files and are not in this version: IoStore archives (`.utoc`, `.ucas`), merging Data Objects and other cooked files, Blueprint mods, `.uplugin` packages, icons named `native:...`, `RF_StartDual` and `autoStart`.
