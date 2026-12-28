@@ -19,8 +19,7 @@ if errorlevel 1 exit /b 1
 & cmd.exe /c $bat
 if ($LASTEXITCODE -ne 0) { throw 'build failed' }
 if ($NoTests) { exit 0 }
-& (Join-Path $out 'menu_test.exe')
-if ($LASTEXITCODE -ne 0) { exit 1 }
+foreach ($n in 8, 7) { & (Join-Path $out 'menu_test.exe') $n; if ($LASTEXITCODE -ne 0) { exit 1 } }      # the game's own categories, by its version
 & (Join-Path $out 'offline_test.exe')
 if ($LASTEXITCODE -ne 0) { exit 1 }
 & (Join-Path $out 'library_test.exe')

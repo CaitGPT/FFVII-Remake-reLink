@@ -3,7 +3,7 @@
 | What | How | Result |
 | --- | --- | --- |
 | Description files, INI reading and writing, long lists, the page map | `offline_test` | passed |
-| The menu code against a stand-in for the game's screen | `menu_test` | passed |
+| The menu code against a stand-in for the game's screen, with the 8 categories of the current versions and the 7 of older Steam ones | `menu_test 8`, `menu_test 7` | passed. No version with 7 categories has been run |
 | All patterns, each found once, and every function can be hooked | `offline_test <exe>` on the current Epic EXE and seven Steam versions | passed |
 | Mods on and off, load order, loadouts, search, newer page features | `library_test` | passed |
 | In the running game, 2026-12-25 | Epic version, beside UE4SS 4.0.0, with the zip's files | passed, see below |

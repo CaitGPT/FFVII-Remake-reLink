@@ -16,6 +16,7 @@ void Log(const char* format, ...) { va_list a; va_start(a, format); printf("    
 void Notice(const std::wstring&) {}
 }
 static std::wstring dir;
+static int own = 8;                             // the game's own categories: 8 in the current versions, 7 in older Steam ones
 static int blocks = 0, cancels = 0;
 static std::wstring title;
 static uint8_t menu[0x600], left_box[0x800], option_box[0x800], left_inner[0x800], left_list[0x800];
@@ -47,7 +48,7 @@ GAME void GConstruct(uint8_t* m)
     auto& ids = *reinterpret_cast<Array<uint8_t>*>(m + 0x468);
     if (ids.data) GFree(ids.data);
     ids = {};
-    Append(mem, ids, {0, 7, 1, 4, 2, 3, 5, 6});
+    Append(mem, ids, own == 8 ? std::vector<uint8_t>{0, 7, 1, 4, 2, 3, 5, 6} : std::vector<uint8_t>{0, 1, 4, 2, 3, 5, 6});
     m[0x360] = 1;
     *reinterpret_cast<int*>(m + 0x3A8) = 0;
 }
@@ -92,8 +93,10 @@ static void Twice(uint32_t code) { Press(0x90D0, code); Press(0x906D, code); }  
 static void Pick(int row) { M<int>(0x3A8) = row; Category(menu, row, false); TickF(menu, nullptr, 0.016f); }
 static std::string File() { std::string s; ReadFile(dir + L"\\Mods\\A\\a.ini", &s, 65536); return s; }
 
-int wmain()
+int wmain(int argc, wchar_t** argv)
 {
+    if (argc > 1) own = _wtoi(argv[1]);
+    printf("%d categories\n", own);
     wchar_t temp[MAX_PATH];
     GetTempPathW(MAX_PATH, temp);
     dir = std::wstring(temp) + L"relink-menu-" + std::to_wstring(GetCurrentProcessId());
@@ -124,28 +127,37 @@ int wmain()
     // a menu as the game leaves it
     M<void*>(0x198) = menu; M<void*>(0x368) = left_box; M<void*>(0x370) = option_box;
     *reinterpret_cast<void**>(left_box + 0x7D8) = left_inner; *reinterpret_cast<void**>(left_inner + 0x4F8) = left_list;
-    M<Array<String>>(0x4B8) = MakeStrings(mem, {L"0", L"1", L"2", L"3", L"4", L"5", L"6", L"7"});
+    std::vector<std::wstring> names;
+    for (int i = 0; i < own; ++i) names.push_back(std::to_wstring(i));
     std::vector<std::pair<uint8_t, PageData>> game;
-    for (int i = 0; i < 7; ++i) { PageData p{}; Append(mem, p.infos, std::vector<OptionInfo>(3)); game.emplace_back(uint8_t(i), p); }
-    AddPages(mem, M<PageMap>(0x4C8), game);
+    for (int i = 0; i < own; ++i) { PageData p{}; Append(mem, p.infos, std::vector<OptionInfo>(3)); game.emplace_back(uint8_t(i), p); }
 
     auto& ids = M<Array<uint8_t>>(0x468);
     const auto label = [&](int row) { return std::wstring(M<Array<String>>(0x4B8).data[ids.data[row]].data); };
     const auto tick = [] { TickF(menu, nullptr, 0.016f); };
+    // Not filled: no labels and pages, then a page too few, then a label too few. Nothing may be added.
+    const auto alone = [&](int labels, int pages) { Construct(menu); return ids.num == own && M<Array<String>>(0x4B8).num == labels && M<PageMap>(0x4C8).num == pages; };
+    Check("an empty screen is left alone", alone(0, 0));
+    M<Array<String>>(0x4B8) = MakeStrings(mem, {names.begin(), names.end() - 1});
+    AddPages(mem, M<PageMap>(0x4C8), {game.begin(), game.end() - 1});
+    Check("a page and a label too few", alone(own - 1, own - 1));
+    AddPages(mem, M<PageMap>(0x4C8), {game.back()});
+    Check("a label too few", alone(own - 1, own));
+    Append(mem, M<Array<String>>(0x4B8), {MakeString(mem, names.back())});
     for (int visit = 0; visit < 3; ++visit) {
         Construct(menu);
-        Check("Mods is the ninth row", ids.num == 9 && ids.data[8] == 8 && M<Array<String>>(0x4B8).num == 9 && *reinterpret_cast<int*>(left_box + 0x758) == 9);
-        Check("its page is there once", M<PageMap>(0x4C8).num == 8 && FindPage(M<PageMap>(0x4C8), 8));
+        Check("Mods is the last row", ids.num == own + 1 && ids.data[own] == own && M<Array<String>>(0x4B8).num == own + 1 && *reinterpret_cast<int*>(left_box + 0x758) == own + 1);
+        Check("its page is there once", M<PageMap>(0x4C8).num == own + 1 && FindPage(M<PageMap>(0x4C8), uint8_t(own)));
     }
-    Check("in the game's language", std::wstring(M<Array<String>>(0x4B8).data[8].data) == L"Mods");
+    Check("in the game's language", std::wstring(M<Array<String>>(0x4B8).data[own].data) == L"Mods");
     Pick(2);
     Check("the game's own pages are left alone", menu[0x360] == 2 && title.empty() && call_get(menu, 1, 0) == 5);
     Option(menu, 0); ApplyF(menu, 1);
     Check("and its own settings", game_sets == 1 && menu[0x360] == 2);
     ResetF(menu); Check("and its own reset", game_resets == 1);
     Press(cancel_name);
-    Pick(8);
-    Check("the list: search, reLink, two mods", ids.num == 4 && ids.data[0] == 9 && menu[0x360] == 1 && label(1) == L"reLink" && label(2) == L"Alpha" && label(3) == L"B");
+    Pick(own);
+    Check("the list: search, reLink, two mods", ids.num == 4 && ids.data[0] == own + 1 && menu[0x360] == 1 && label(1) == L"reLink" && label(2) == L"Alpha" && label(3) == L"B");
     Pick(2);
     const uint8_t page = uint8_t(CurrentId());
     Check("Alpha's page: enabled, three settings, a submenu, favorite, type", menu[0x360] == 2 && title == L"Alpha" && FindPage(M<PageMap>(0x4C8), page)->page.infos.num == 7);
@@ -210,12 +222,12 @@ int wmain()
     const int c = cancels, listed = ids.num;
     Press(77); Check("other keys", menu[0x360] == 1 && ids.num == listed);
     Press(cancel_name); tick();
-    Check("back in the main list, with the game's sound", cancels == c + 1 && menu[0x360] == 1 && ids.num == 9 && M<int>(0x3A8) == 8);
+    Check("back in the main list, with the game's sound", cancels == c + 1 && menu[0x360] == 1 && ids.num == own + 1 && M<int>(0x3A8) == own);
     Press(cancel_name);
     Check("and out", menu[0x360] == 8);
-    for (int i = 0; i < 2; ++i) { Construct(menu); Pick(8); Pick(3); Press(cancel_name); tick(); Press(cancel_name); tick(); }
+    for (int i = 0; i < 2; ++i) { Construct(menu); Pick(own); Pick(3); Press(cancel_name); tick(); Press(cancel_name); tick(); }
     const int before = blocks;
-    for (int i = 0; i < 5; ++i) { Construct(menu); Pick(8); Pick(3); Press(cancel_name); tick(); Press(cancel_name); tick(); }
+    for (int i = 0; i < 5; ++i) { Construct(menu); Pick(own); Pick(3); Press(cancel_name); tick(); Press(cancel_name); tick(); }
     Check("five more visits take no more memory", blocks == before);
     std::error_code ignored;
     std::filesystem::remove_all(dir, ignored);

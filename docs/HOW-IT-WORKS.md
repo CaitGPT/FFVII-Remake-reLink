@@ -8,7 +8,7 @@ Remake is Unreal Engine 4.18. Its Options screen is `EndNewOptionsMenu` (bluepri
 - a label per category
 - a map from category to its page: a row per option with a label, a help text, and either value texts or a gauge's lowest and highest value
 
-The game's own categories use the numbers 0 to 7. A higher number takes the plain path everywhere: a page of options without extras.
+The game's own categories use the numbers 0 to 7 in the current versions and 0 to 6 in five older Steam versions, so ours take the numbers after the game's last label. A number the game doesn't know takes the plain path everywhere: a page of options without extras. The screen counts as filled when each row on the left has its label and its page; otherwise it is left alone.
 
 So we add data and draw nothing (`src/menu.cpp`; what the rows say comes from `src/browser.cpp`):
 

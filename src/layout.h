@@ -76,6 +76,14 @@ inline Element* FindPage(PageMap& map, uint8_t key)
     for (int32_t i = 0; i < map.num; ++i) if (Used(map, i) && map.data[i].key == key) return &map.data[i];
     return nullptr;
 }
+// Has the game filled its screen? How many categories there are depends on the game's version: 8 now, 7 in Steam versions before the last ones.
+// Each row on the left must have its label and its page. A few of each are asked for, so that a screen with nothing in it is left alone.
+inline bool Filled(const Array<uint8_t>& ids, const Array<String>& labels, PageMap& pages)
+{
+    if (!ids.data || ids.num < 3 || !labels.data || labels.num < 4 || !pages.data) return false;
+    for (int32_t i = 0; i < ids.num; ++i) if (ids.data[i] >= labels.num || !FindPage(pages, ids.data[i])) return false;
+    return true;
+}
 // Builds the map again with the new pages behind the old ones: everything in one row, no gaps. 128 pages at most.
 inline bool AddPages(const Memory& m, PageMap& map, const std::vector<std::pair<uint8_t, PageData>>& more)
 {

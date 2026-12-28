@@ -329,11 +329,11 @@ void OnConstruct(Menu m)
     inside = stale = false;
     typing.on = false;
     pending = Nothing;
-    if (!Ids(m).data || Ids(m).num < 3 || !Labels(m).data || Labels(m).num < 8 || !Pages(m).data || Pages(m).num < 5) {
+    if (!Filled(Ids(m), Labels(m), Pages(m))) {
         rb::Log("the Options screen is not filled as expected (%d categories, %d labels, %d pages): left alone", Ids(m).num, Labels(m).num, Pages(m).num);
         return;
     }
-    if (!first) first = Labels(m).num;
+    if (!first || !FindPage(Pages(m), uint8_t(first))) first = Labels(m).num;   // the number after the game's own ones
     if (first > 120) return;
     browser->words = &WordsFor(GameText(L"$menu_options_0001_0006"));
     PicturesFor(m, FindPage(Pages(m), uint8_t(first)) != nullptr);
