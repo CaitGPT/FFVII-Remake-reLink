@@ -79,3 +79,13 @@ Found and fixed there: no pictures at all, red and blue swapped, symbols that di
 Not tested in the game: the quick key in a fight, in a cutscene or on a keyboard with another layout, removing a loadout, the Steam keyboard, installing with Vortex, words with accents, wide screens.
 
 Not tested in any session: Steam, a real controller, another text language than English in the game, INTERmission.
+
+## Version 1.2.1, 2026-12-28
+
+Epic version, beside UE4SS 4.0.0, with Combat Shortcuts and Hide Field Icons. Keyboard. Four starts: two with the release build, two with a test build that takes the game's eighth category (Streamlined Progression) away, so that the menu has the 7 of older Steam versions.
+
+- Both: Mods in Options at the title screen and in a loaded save, a mod's page, F8 in the field, a setting changed and written to its file, one of the game's own pages, Options opened again, a normal close
+- The release build does the same as 1.2.0
+- The first test build showed Mods twice when Options was opened again: it took the category out of the game's list the first time only. Older versions never have it in that list. With the test build corrected, Mods was there once each time
+
+Not tested: a real older Steam version. Those EXEs can't be started here.
